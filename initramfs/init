@@ -1105,11 +1105,24 @@ if bd="$(findfs LABEL=PS4BOOT 2>/dev/null)" && mkdir -p /bootfs && mount -t vfat
     ) </dev/null >/dev/null 2>&1 &
 fi
 
-# Back to the text console for the system (its login prompt needs it), but
-# blank and without a cursor, so no text scene shows before its own screen.
-# Its own boot messages stay hidden with "quiet" in bootargs.txt.
-[ -x /bin/fbui ] && fbui text
-printf '\033[r\033[2J\033[H\033[?25l' > /dev/console 2>/dev/null
+# A distro with its own start image (etc/ps4-distro/splash.bgra.gz: u32 width,
+# u32 height, then BGRX pixels at the framebuffer's size) gets it now, and the
+# console stays in graphics mode so no text shows until the system draws its
+# own screen (webOS keeps the image up with its ps4-splash service).
+splash_img=/newroot/etc/ps4-distro/splash.bgra.gz
+fb_size="$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
+fb_stride="$(cat /sys/class/graphics/fb0/stride 2>/dev/null)"
+if [ -f "$splash_img" ] && [ -e /dev/fb0 ] && [ -n "$fb_size" ] \
+   && [ "${fb_stride:-0}" = "$(( ${fb_size%,*} * 4 ))" ] \
+   && [ "$(gunzip -c "$splash_img" 2>/dev/null | head -c 8 | od -A n -t u4 | tr -s ' ' ',' | sed 's/^,//; s/,$//')" = "$fb_size" ]; then
+    gunzip -c "$splash_img" | tail -c +9 > /dev/fb0 2>/dev/null
+else
+    # Back to the text console for the system (its login prompt needs it), but
+    # blank and without a cursor, so no text scene shows before its own screen.
+    # Its own boot messages stay hidden with "quiet" in bootargs.txt.
+    [ -x /bin/fbui ] && fbui text
+    printf '\033[r\033[2J\033[H\033[?25l' > /dev/console 2>/dev/null
+fi
 [ -n "$hdmi_pid" ] && kill "$hdmi_pid" 2>/dev/null
 umount /proc /sys
 mount --move /dev /newroot/dev

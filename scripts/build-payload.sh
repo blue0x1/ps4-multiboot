@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Chokri Hammedi (blue0x1) <https://github.com/blue0x1>
-# Builds out/linux-2048mb.bin: the Linux payload for every PS4. On a PS4 Pro it
-# first switches the GPU to all 4 shader engines (payload/boot.c), then runs the
-# original Linux loader unchanged, which is packed behind it.
+# Builds the Linux payloads for every PS4, each running the original Linux loader
+# unchanged, packed behind payload/boot.c:
+#   out/linux-2048mb.bin         normal
+#   out/linux-2048mb-gaming.bin  on a PS4 Pro it first switches the GPU to all 4
+#                                shader engines (about twice the GPU power, for games)
 # With the firmware 14.02 Linux loader of ArabPixel's WebKitty too, it also builds
-# out/linux-2048mb-14.02.bin: the same payload around that loader.
+# out/linux-2048mb-14.02.bin and out/linux-2048mb-14.02-gaming.bin around that loader.
 #   scripts/build-payload.sh <original linux-2048mb.bin> [<WebKitty 14.02 linux-2048mb.bin>]
 source "$(dirname "$0")/common.sh"
 
@@ -43,22 +45,25 @@ CF="-I$SDK/include -Os -std=c11 -ffunction-sections -fdata-sections -fno-builtin
 LF="-L$SDK -Xlinker -T $ROOT/payload/linker.x -Wl,--build-id=none -Wl,--gc-sections
     -Wl,--no-warn-rwx-segments"
 gcc -c -o "$W/boot.o" "$ROOT/payload/boot.c" $CF
+gcc -c -o "$W/boot-gaming.o" "$ROOT/payload/boot.c" $CF -DGAMING
 
-# build <flat loader> <out file>: boot.c with the loader packed behind it.
+# build <boot.o> <flat loader> <out file>: boot.c with the loader packed behind it.
 build() {
-    cp "$1" "$W/loader.bin"
+    cp "$2" "$W/loader.bin"
     gcc -c -o "$W/loader.o" "$ROOT/payload/loader.s" -Wa,-I,"$W"
-    gcc "$SDK/crt0.s" "$W/boot.o" "$W/loader.o" -o "$W/boot.elf" $CF $LF -lPS4
+    gcc "$SDK/crt0.s" "$1" "$W/loader.o" -o "$W/boot.elf" $CF $LF -lPS4
     # A payload loads at an unknown address and gets no relocations.
     relocs="$(readelf -rW "$W/boot.elf" | grep -c R_X86_64_RELATIVE || true)"
     [ "$relocs" = 0 ] || die "payload has $relocs relocations; it would crash on the PS4"
-    objcopy -O binary "$W/boot.elf" "$2"
-    ok "Built $2 ($(stat -c %s "$2") bytes)"
+    objcopy -O binary "$W/boot.elf" "$3"
+    ok "Built $3 ($(stat -c %s "$3") bytes)"
 }
 
-build "$LOADER" "$OUT/linux-2048mb.bin"
+build "$W/boot.o" "$LOADER" "$OUT/linux-2048mb.bin"
+build "$W/boot-gaming.o" "$LOADER" "$OUT/linux-2048mb-gaming.bin"
 if [ -n "$LOADER_1402" ]; then
     tail -c +$((LOADER_1402_CODE_OFFSET + 1)) "$LOADER_1402" | head -c "$LOADER_1402_CODE_SIZE" \
         > "$W/loader-14.02.bin"
-    build "$W/loader-14.02.bin" "$OUT/linux-2048mb-14.02.bin"
+    build "$W/boot.o" "$W/loader-14.02.bin" "$OUT/linux-2048mb-14.02.bin"
+    build "$W/boot-gaming.o" "$W/loader-14.02.bin" "$OUT/linux-2048mb-14.02-gaming.bin"
 fi

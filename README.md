@@ -39,7 +39,7 @@ Consoles: tested on the PS4 Pro (Belize southbridge). Later Slims and Pros with 
 
 ## Install
 
-1. Download from the Releases page: `bzImage`, `initramfs.cpio.gz`, `bootargs.txt` and `linux-2048mb.bin` (on firmware 14.02: `linux-2048mb-14.02.bin` instead), and `ps4-mesa.tar.xz` for 3D graphics (optional, recommended).
+1. Download from the Releases page: `bzImage`, `initramfs.cpio.gz`, `bootargs.txt` and a payload: `linux-2048mb.bin` (normal) or `linux-2048mb-gaming.bin` (all 4 GPU engines on a PS4 Pro, see [Gaming payload](#gaming-payload-all-4-gpu-engines-on-the-ps4-pro)); on firmware 14.02 `linux-2048mb-14.02.bin` or `linux-2048mb-14.02-gaming.bin` instead, and `ps4-mesa.tar.xz` for 3D graphics (optional, recommended).
 
 2. Get the rootfs archive of each distro you want and name it `<name>-ps4-rootfs.tar.xz` (or `.tar.gz`, `.tar.bz2`, keeping its own extension), for example `debian-ps4-rootfs.tar.xz` (see [Choosing a distro](#choosing-a-distro)).
 
@@ -50,11 +50,11 @@ Consoles: tested on the PS4 Pro (Belize southbridge). Later Slims and Pros with 
    | `bzImage`, `initramfs.cpio.gz`, `bootargs.txt` | `/data/linux/boot/` |
    | `<name>-ps4-rootfs.tar.xz` / `.tar.gz` / `.tar.bz2` (one per distro) | `/user/home/` |
    | `ps4-mesa.tar.xz` (optional, 3D graphics) | `/user/home/` |
-   | `linux-2048mb.bin` (14.02: `linux-2048mb-14.02.bin`) | `/data/payloads/` |
+   | `linux-2048mb.bin` and/or `linux-2048mb-gaming.bin` (14.02: `linux-2048mb-14.02.bin`, `linux-2048mb-14.02-gaming.bin`) | `/data/payloads/` |
 
    In FileZilla, set **Transfer → Transfer type → Binary** first. In ASCII or Auto mode some bytes of `bzImage` and the other files get changed, and Linux does not start (ps4-multiboot#18).
 
-4. Run `linux-2048mb.bin` (on 14.02: `linux-2048mb-14.02.bin`) from GoldHEN's payload menu. On 14.02 the first run can turn the PS4 off; run it again.
+4. Run `linux-2048mb.bin` or `linux-2048mb-gaming.bin` (on 14.02: `linux-2048mb-14.02.bin` or `linux-2048mb-14.02-gaming.bin`) from GoldHEN's payload menu. On 14.02 the first run can turn the PS4 off; run it again.
 
    > **Be patient:** after the payload starts, the TV can show **"No signal" or a black screen for 1 to 2 minutes** while Linux starts. This is normal.
 
@@ -126,9 +126,9 @@ The standard Mesa graphics driver in distros does not recognize the PS4 GPU, so 
 
 It needs glibc 2.38 or newer, which current distros have (Debian 13, Ubuntu 24.04, Kali, Parrot 7, Fedora 39, Arch and newer). The installer skips it on older distros, which keep software rendering. Tested on a PS4 Pro; the PS4 and PS4 Slim GPU use the same patches.
 
-### All 4 GPU engines on the PS4 Pro
+### Gaming payload: all 4 GPU engines on the PS4 Pro
 
-The PS4 system leaves half of the PS4 Pro's GPU (2 of its 4 shader engines) switched off unless a Pro-enhanced game runs, and Linux started from there keeps it that way. `linux-2048mb.bin` first asks the PS4 system to switch all 4 on, the same way it does for those games, then starts Linux. That is about twice the GPU compute. On firmware 14.00 it waits until the GPU has switched (up to 20 seconds, with a notification); on other firmware it waits 5 seconds. If the switch fails, Linux starts with 2 engines as before. Other PS4 models start Linux straight away.
+The PS4 system leaves half of the PS4 Pro's GPU (2 of its 4 shader engines) switched off unless a Pro-enhanced game runs, and Linux started from there keeps it that way. `linux-2048mb.bin` (normal) starts Linux like that. `linux-2048mb-gaming.bin` first asks the PS4 system to switch all 4 on, the same way it does for those games, then starts Linux. That is about twice the GPU compute. On firmware 14.00 it waits until the GPU has switched (up to 20 seconds, with a notification); on other firmware it waits 5 seconds. If the switch fails, Linux starts with 2 engines as before. Other PS4 models start Linux straight away. Use the gaming payload for games and emulators; use the normal one if a system shows a black screen or freezes with it.
 
 ## Logins
 
@@ -172,11 +172,11 @@ You need a Linux PC with Docker, git, make and about 30 GB of free disk space.
 ```bash
 make kernel initramfs        # PS4 kernel and the boot menu with the installer
 make mesa                    # 3D graphics: out/ps4-mesa.tar.xz
-make payload LOADER=<file> [LOADER_1402=<file>]   # out/linux-2048mb.bin from the original Linux loader; with WebKitty's 14.02 loader also out/linux-2048mb-14.02.bin
+make payload LOADER=<file> [LOADER_1402=<file>]   # out/linux-2048mb.bin and -gaming.bin from the original Linux loader; with WebKitty's 14.02 loader also the 14.02 pair
 make ps4-files               # copies the files for the PS4 into ps4-files/
 ```
 
-Optional: `make rootfs DISTRO=<name>` builds a rootfs archive with a desktop already installed, from a folder in `config/` (Docker base image, default login and package lists). Archives built this way carry their menu name and logo at the start (`etc/ps4-distro/`), so the menu shows them instantly.
+Optional: `make rootfs DISTRO=<name>` builds a rootfs archive with a desktop already installed, from a folder in `config/` (Docker base image, default login and package lists). Archives built this way carry their menu name and logo at the start (`etc/ps4-distro/`), so the menu shows them instantly. A rootfs can also carry its own start image as `etc/ps4-distro/splash.bgra.gz` (gzip of a little-endian u32 width and height, then 1920x1080 BGRX pixels): the menu shows it full screen when it hands over to that system, so no Linux text appears before the system's own screen.
 
 Kernel command-line options (in `bootargs.txt`):
 
@@ -199,7 +199,7 @@ Kernel command-line options (in `bootargs.txt`):
 | `initramfs/blockmap.c` | Maps the image files on the PS4 drive without writing the PS4's file system |
 | `initramfs/ps4hdmi.c` | Keeps the PS4 Slim/Pro HDMI output on |
 | `initramfs/stb_image.h` | PNG and JPEG decoder for logos ([stb](https://github.com/nothings/stb), public domain / MIT) |
-| `payload/` | `linux-2048mb.bin`: switches the PS4 Pro GPU to 4 engines, then runs the original Linux loader packed behind it |
+| `payload/` | `linux-2048mb.bin` (normal) and `linux-2048mb-gaming.bin` (switches the PS4 Pro GPU to 4 engines first): each runs the original Linux loader packed behind it |
 | `patches/mesa/`, `overlay-mesa/` | Mesa patches for the PS4 GPU, and the `ps4-mesa-*` helpers in the 3D graphics bundle |
 | `config/`, `docker/`, `scripts/`, `overlay/` | Build system, and settings for the optional `make rootfs` archives |
 | `assets/logos/`, `tools/` | Built-in logos, font and logo converters, HDMI bridge debugging tool |

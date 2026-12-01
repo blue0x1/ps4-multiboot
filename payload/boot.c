@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Chokri Hammedi (blue0x1) <https://github.com/blue0x1>
-// linux-2048mb.bin for every PS4: on a PS4 Pro it first switches the GPU to all 4 shader
-// engines (kern.neomode_switch=1, what the PS4 system does for Pro-enhanced games), waits for
-// the switch, then runs the unchanged Linux loader packed behind this code. On other models
-// it runs the loader straight away.
+// The Linux payload for every PS4. Built twice (scripts/build-payload.sh):
+//   linux-2048mb.bin         normal: runs the unchanged Linux loader packed behind this code.
+//   linux-2048mb-gaming.bin  -DGAMING: on a PS4 Pro it first switches the GPU to all 4 shader
+//                            engines (kern.neomode_switch=1, what the PS4 system does for
+//                            Pro-enhanced games), waits for the switch, then runs the loader.
+//                            On other models it runs the loader straight away.
 #include "ps4.h"
 
 #define XFAST_SYSCALL_1400 0x1c0
@@ -15,6 +17,7 @@
 // The Linux loader, linked right after this payload (see linker.x).
 extern char linux_loader[] __attribute__((visibility("hidden")));
 
+#ifdef GAMING
 struct info { uint32_t mode, status; };
 
 static inline uint64_t rdmsr_(uint32_t msr) {
@@ -72,12 +75,15 @@ static void four_engines(void) {
   printf_notification("4 GPU engines on. Starting Linux...");
   sceKernelUsleep(1000000);
 }
+#endif
 
 int _main(struct thread *td) {
   initKernel();
   initLibc();
   initSysUtil();
   jailbreak();
+#ifdef GAMING
   four_engines();
+#endif
   return ((int (*)(struct thread *))linux_loader)(td);
 }
