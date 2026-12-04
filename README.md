@@ -165,6 +165,50 @@ Run the payload. With one distro installed it starts straight away; with more, t
 - **Remove:** delete `/user/home/<name>-ps4.img` and its `<name>-ps4-rootfs` archive.
 - **USB install:** reformat the drive on a PC.
 
+## Troubleshooting
+
+### Black screen or "No signal" when the desktop starts
+
+The boot screen shows, then the screen goes black when the login screen or desktop starts (#13, #30). The desktop picked a mode the PS4's HDMI chip can't send, for example 1080p at 120 Hz on a high refresh rate monitor, or a mode with a very high pixel clock. Make X use plain 1080p 60 Hz (fix from @cabezon8705 in #30):
+
+1. When the screen is black, press **Ctrl+Alt+F3** on a USB keyboard and log in.
+2. Find the VT that X runs on (`vt1` or `vt2` in the output):
+   ```bash
+   ps aux | grep Xorg
+   ```
+3. Test the mode. `xrandr` only works from X's own VT, so switch to it first (here VT 2; X's output is usually `HDMI-1`, check with `xrandr`):
+   ```bash
+   sudo -s
+   export DISPLAY=:0 XAUTHORITY=$(ls /run/sddm/xauth_* | head -1)
+   chvt 2 && sleep 1 && xrandr --newmode "1080p60" 148.50 1920 2008 2052 2200 1080 1084 1089 1125 +hsync +vsync && xrandr --addmode HDMI-1 "1080p60" && xrandr --output HDMI-1 --mode "1080p60"
+   ```
+4. If the picture comes back, make it permanent in `/etc/X11/xorg.conf.d/10-ps4-hdmi.conf` (for example with `sudo nano`):
+   ```
+   Section "Device"
+       Identifier "PS4GPU"
+       Driver "modesetting"
+       Option "Monitor-HDMI-1" "PS4Monitor"
+   EndSection
+
+   Section "Monitor"
+       Identifier "PS4Monitor"
+       Modeline "1080p60" 148.50 1920 2008 2052 2200 1080 1084 1089 1125 +hsync +vsync
+       Option "PreferredMode" "1080p60"
+   EndSection
+
+   Section "Screen"
+       Identifier "DefaultScreen"
+       Device "PS4GPU"
+       Monitor "PS4Monitor"
+       DefaultDepth 24
+       SubSection "Display"
+           Depth 24
+           Modes "1080p60"
+       EndSubSection
+   EndSection
+   ```
+5. Reboot. If a typo in the file stops the login screen from starting, fix it from Ctrl+Alt+F3 and run `sudo systemctl restart sddm` (or your distro's display manager).
+
 ## Build from source
 
 You need a Linux PC with Docker, git, make and about 30 GB of free disk space.
