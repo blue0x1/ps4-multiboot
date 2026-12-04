@@ -52,7 +52,7 @@ Consoles: tested on the PS4 Pro (Belize southbridge). Later Slims and Pros with 
    | `ps4-mesa.tar.xz` (optional, 3D graphics) | `/user/home/` |
    | `linux-2048mb.bin` and/or `linux-2048mb-gaming.bin` (14.02: `linux-2048mb-14.02.bin`, `linux-2048mb-14.02-gaming.bin`) | `/data/payloads/` |
 
-   In FileZilla, set **Transfer → Transfer type → Binary** first. In ASCII or Auto mode some bytes of `bzImage` and the other files get changed, and Linux does not start (ps4-multiboot#18).
+   In FileZilla, set **Transfer → Transfer type → Binary** first. In ASCII or Auto mode some bytes of `bzImage` and the other files get changed, and Linux does not start ([#18](https://github.com/blue0x1/ps4-multiboot/issues/18)).
 
 4. Run `linux-2048mb.bin` or `linux-2048mb-gaming.bin` (on 14.02: `linux-2048mb-14.02.bin` or `linux-2048mb-14.02-gaming.bin`) from GoldHEN's payload menu. On 14.02 the first run can turn the PS4 off; run it again.
 
@@ -167,9 +167,10 @@ Run the payload. With one distro installed it starts straight away; with more, t
 
 ## Troubleshooting
 
-### Black screen or "No signal" when the desktop starts
+<details>
+<summary><b>Black screen or "No signal" when the desktop starts</b></summary>
 
-The boot screen shows, then the screen goes black when the login screen or desktop starts (#13, #30). The desktop picked a mode the PS4's HDMI chip can't send, for example 1080p at 120 Hz on a high refresh rate monitor, or a mode with a very high pixel clock. Make X use plain 1080p 60 Hz (fix from @cabezon8705 in #30):
+The boot screen shows, then the screen goes black when the login screen or desktop starts ([#13](https://github.com/blue0x1/ps4-multiboot/issues/13), [#30](https://github.com/blue0x1/ps4-multiboot/issues/30)). The desktop picked a mode the PS4's HDMI chip can't send, for example 1080p at 120 Hz on a high refresh rate monitor, or a mode with a very high pixel clock. Make X use plain 1080p 60 Hz (fix from [@cabezon8705](https://github.com/cabezon8705) in [#30](https://github.com/blue0x1/ps4-multiboot/issues/30#issuecomment-7400136508)):
 
 1. When the screen is black, press **Ctrl+Alt+F3** on a USB keyboard and log in.
 2. Find the VT that X runs on (`vt1` or `vt2` in the output):
@@ -208,6 +209,8 @@ The boot screen shows, then the screen goes black when the login screen or deskt
    EndSection
    ```
 5. Reboot. If a typo in the file stops the login screen from starting, fix it from Ctrl+Alt+F3 and run `sudo systemctl restart sddm` (or your distro's display manager).
+
+</details>
 
 ## Build from source
 
