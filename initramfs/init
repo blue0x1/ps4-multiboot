@@ -498,13 +498,16 @@ ps4_setup() {
 
     # A login when the archive has none: user <distro>, password <distro>
     # (root gets the same password, since sudo may not be installed).
-    if ! awk -F: '$3 >= 1000 && $3 < 60000 { f = 1 } END { exit !f }' "$r/etc/passwd" 2>/dev/null; then
+    # An archive whose own user has no usable password (linuxcontainers
+    # images ship "ubuntu" locked) gets password = its user name.
+    mount --bind /dev "$r/dev" 2>/dev/null
+    mount -t proc proc "$r/proc" 2>/dev/null
+    user="$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' "$r/etc/passwd" 2>/dev/null)"
+    if [ -z "$user" ]; then
         user="$(echo "$D" | tr -cd 'a-z0-9')"; [ -n "$user" ] || user=ps4
         sh=/bin/sh; [ -x "$r/bin/bash" ] && sh=/bin/bash
         grp=""
         for g in sudo wheel; do grep -q "^$g:" "$r/etc/group" && grp="$g" && break; done
-        mount --bind /dev "$r/dev" 2>/dev/null
-        mount -t proc proc "$r/proc" 2>/dev/null
         if in_root /bin/sh -c 'command -v useradd' > /dev/null 2>&1; then
             in_root useradd -m -s "$sh" ${grp:+-G "$grp"} "$user"
         else
@@ -512,9 +515,16 @@ ps4_setup() {
         fi
         printf '%s:%s\nroot:%s\n' "$user" "$user" "$user" | in_root chpasswd \
             && msg "created login $user (password $user)"
-        umount "$r/proc" 2>/dev/null
-        umount "$r/dev" 2>/dev/null
+    else
+        hash="$(awk -F: -v u="$user" '$1 == u { print $2 }' "$r/etc/shadow" 2>/dev/null)"
+        case "$hash" in
+        ''|'!'*|'*'*)
+            printf '%s:%s\nroot:%s\n' "$user" "$user" "$user" | in_root chpasswd \
+                && msg "login $user had no password: set to $user (root too)" ;;
+        esac
     fi
+    umount "$r/proc" 2>/dev/null
+    umount "$r/dev" 2>/dev/null
     return 0
 }
 # ----------------------------------------------------------------------------
