@@ -2934,8 +2934,6 @@ static void pg_draw(void)
 		T(&font_small, -1, GBH - 80, "Up / Down to move, first to 7", GREY);
 }
 
-/* ---- the list ---------------------------------------------------------------- */
-
 /* ---- 9. sudoku --------------------------------------------------------------- */
 
 #define SU_C 98
@@ -3278,115 +3276,158 @@ static void su_draw(void)
 	}
 }
 
-/* ---- 10. reversi ------------------------------------------------------------- */
+/* ---- 10. checkers ------------------------------------------------------------ */
 
-#define RV_S 104
-#define RV_OX 86
-#define RV_OY 79
-static signed char rv_b[64], rv_was[64];	/* 0 empty, 1 you (black), 2 PS4 (white) */
-static int rv_side, rv_cx, rv_cy, rv_last;
-static float rv_ft[64], rv_wait, rv_anim;
-static const signed char rv_w[64] = {
-	100, -20, 10,  5,  5, 10, -20, 100,
-	-20, -50, -2, -2, -2, -2, -50, -20,
-	 10,  -2,  1,  1,  1,  1,  -2,  10,
-	  5,  -2,  1,  0,  0,  1,  -2,   5,
-	  5,  -2,  1,  0,  0,  1,  -2,   5,
-	 10,  -2,  1,  1,  1,  1,  -2,  10,
-	-20, -50, -2, -2, -2, -2, -50, -20,
-	100, -20, 10,  5,  5, 10, -20, 100,
-};
+/* English rules: men move forward one square, kings both ways; jumping is a
+ * must and goes on as long as it can; a man that reaches the far row becomes a
+ * king and the move ends there. You are red at the bottom, the PS4 is black. */
+#define KC_S 104
+#define KC_OX 86
+#define KC_OY 79
+typedef struct { signed char p[13], np, c[12], nc; } KMove;
+static signed char kc_b[64];		/* 1 your man, 2 your king, 3 PS4 man, 4 PS4 king */
+static KMove kc_mv[64];
+static int kc_n, kc_side, kc_cx, kc_cy, kc_quiet, kc_lf = -1, kc_lt = -1;
+static signed char kc_sel[13];
+static int kc_seln;
+static KMove kc_am;			/* the move being shown */
+static signed char kc_ap, kc_acap[12];
+static float kc_at = 99, kc_wait;
 
-/* Discs that a disc of `me` on sq would turn over (into out[]), or 0. */
-static int rv_flips(const signed char *b, int sq, int me, int *out)
+static int kc_own(int p) { return p ? (p <= 2 ? 1 : 2) : 0; }
+static int kc_isking(int p) { return p == 2 || p == 4; }
+static float kc_x(int sq) { return KC_OX + (sq & 7) * KC_S + KC_S / 2.0f; }
+static float kc_y(int sq) { return KC_OY + (sq >> 3) * KC_S + KC_S / 2.0f; }
+
+static void kc_jumps(signed char *b, int sq, int p, KMove *cur, KMove *out, int *n)
 {
-	static const int dr[8] = { -1, -1, -1, 0, 0, 1, 1, 1 }, df[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
-	int n = 0;
+	static const int dr[4] = { -1, -1, 1, 1 }, df[4] = { -1, 1, -1, 1 };
+	int me = kc_own(p), found = 0;
 
-	if (b[sq])
-		return 0;
-	for (int d = 0; d < 8; d++) {
-		int r = (sq >> 3) + dr[d], f = (sq & 7) + df[d], k = 0, tmp[8];
+	for (int d = 0; d < 4; d++) {
+		int r = sq >> 3, f = sq & 7, tr = r + 2 * dr[d], tf = f + 2 * df[d];
 
-		while (r >= 0 && r < 8 && f >= 0 && f < 8 && b[r * 8 + f] == 3 - me) {
-			tmp[k++] = r * 8 + f;
-			r += dr[d];
-			f += df[d];
+		if (!kc_isking(p) && dr[d] != (me == 1 ? -1 : 1))
+			continue;
+		if (tr < 0 || tr > 7 || tf < 0 || tf > 7)
+			continue;
+		int m = (r + dr[d]) * 8 + f + df[d], t = tr * 8 + tf;
+
+		if (kc_own(b[m]) != 3 - me || b[t])
+			continue;
+		found = 1;
+		signed char cp = b[m];
+		int promo = !kc_isking(p) && tr == (me == 1 ? 0 : 7), np = promo ? p + 1 : p;
+
+		b[m] = 0;
+		b[sq] = 0;
+		b[t] = (signed char)np;
+		cur->p[(int)cur->np++] = (signed char)t;
+		cur->c[(int)cur->nc++] = (signed char)m;
+		if (promo || cur->nc >= 12) {
+			if (*n < 64)
+				out[(*n)++] = *cur;
+		} else {
+			kc_jumps(b, t, np, cur, out, n);
 		}
-		if (k && r >= 0 && r < 8 && f >= 0 && f < 8 && b[r * 8 + f] == me) {
-			if (out)
-				memcpy(out + n, tmp, sizeof(int) * k);
-			n += k;
-		}
+		cur->np--;
+		cur->nc--;
+		b[t] = 0;
+		b[sq] = (signed char)p;
+		b[m] = cp;
 	}
-	return n;
+	if (!found && cur->nc && *n < 64)
+		out[(*n)++] = *cur;
 }
 
-static int rv_moves(const signed char *b, int me, int *mv)
+static int kc_gen(signed char *b, int side, KMove *out)
 {
 	int n = 0;
 
 	for (int sq = 0; sq < 64; sq++)
-		if (rv_flips(b, sq, me, NULL))
-			mv[n++] = sq;
-	return n;
-}
+		if (kc_own(b[sq]) == side) {
+			KMove cur = { { (signed char)sq }, 1, { 0 }, 0 };
 
-static void rv_apply(signed char *b, int sq, int me)
-{
-	int fl[64], n = rv_flips(b, sq, me, fl);
+			kc_jumps(b, sq, b[sq], &cur, out, &n);
+		}
+	if (n)
+		return n;
+	for (int sq = 0; sq < 64; sq++) {
+		int p = b[sq], r = sq >> 3, f = sq & 7;
 
-	b[sq] = (signed char)me;
-	for (int i = 0; i < n; i++)
-		b[fl[i]] = (signed char)me;
-}
+		if (kc_own(p) != side)
+			continue;
+		for (int d = 0; d < 4; d++) {
+			int dr = d < 2 ? -1 : 1, df = d & 1 ? 1 : -1;
 
-static int rv_count(const signed char *b, int me)
-{
-	int n = 0;
+			if (!kc_isking(p) && dr != (side == 1 ? -1 : 1))
+				continue;
+			if (r + dr < 0 || r + dr > 7 || f + df < 0 || f + df > 7 || b[(r + dr) * 8 + f + df])
+				continue;
+			if (n < 64) {
+				KMove m = { { (signed char)sq, (signed char)((r + dr) * 8 + f + df) }, 2, { 0 }, 0 };
 
-	for (int i = 0; i < 64; i++)
-		n += b[i] == me;
-	return n;
-}
-
-static int rv_eval(const signed char *b, int me)
-{
-	int mv[64], s = 0, a = rv_moves(b, me, mv), o = rv_moves(b, 3 - me, mv);
-
-	if (!a && !o)
-		return (rv_count(b, me) - rv_count(b, 3 - me)) * 1000;
-	for (int i = 0; i < 64; i++)
-		s += b[i] == me ? rv_w[i] : b[i] ? -rv_w[i] : 0;
-	return s + 8 * (a - o);
-}
-
-static double rv_deadline;
-static long rv_nodes;
-static int rv_abort;
-
-static int rv_search(const signed char *b, int me, int depth, int a, int be, int passed)
-{
-	int mv[64], n;
-
-	if ((++rv_nodes & 511) == 0 && now_s() > rv_deadline)
-		rv_abort = 1;
-	if (rv_abort)
-		return 0;
-	if (!depth)
-		return rv_eval(b, me);
-	n = rv_moves(b, me, mv);
-	if (!n) {
-		if (passed)
-			return (rv_count(b, me) - rv_count(b, 3 - me)) * 1000;
-		return -rv_search(b, 3 - me, depth - 1, -be, -a, 1);
+				out[n++] = m;
+			}
+		}
 	}
+	return n;
+}
+
+static void kc_apply(signed char *b, const KMove *m)
+{
+	int p = b[(int)m->p[0]], t = m->p[m->np - 1];
+
+	b[(int)m->p[0]] = 0;
+	for (int i = 0; i < m->nc; i++)
+		b[(int)m->c[i]] = 0;
+	if (!kc_isking(p) && (t >> 3) == (kc_own(p) == 1 ? 0 : 7))
+		p++;
+	b[t] = (signed char)p;
+}
+
+static int kc_eval(const signed char *b, int me)
+{
+	int s = 0;
+
+	for (int sq = 0; sq < 64; sq++) {
+		int p = b[sq], r = sq >> 3, f = sq & 7, v;
+
+		if (!p)
+			continue;
+		if (kc_isking(p))
+			v = 165 + (f > 1 && f < 6 && r > 1 && r < 6 ? 6 : 0);
+		else
+			v = 100 + 4 * (kc_own(p) == 1 ? 7 - r : r) + (r == (kc_own(p) == 1 ? 7 : 0) ? 8 : 0);
+		s += kc_own(p) == me ? v : -v;
+	}
+	return s;
+}
+
+static double kc_deadline;
+static long kc_nodes;
+static int kc_abort;
+
+static int kc_search(signed char *b, int me, int depth, int a, int be, int ply)
+{
+	KMove mv[64];
+	int n;
+
+	if ((++kc_nodes & 511) == 0 && now_s() > kc_deadline)
+		kc_abort = 1;
+	if (kc_abort)
+		return 0;
+	n = kc_gen(b, me, mv);
+	if (!n)
+		return -100000 + ply;
+	if ((depth <= 0 && !mv[0].nc) || ply > 40)
+		return kc_eval(b, me);
 	for (int i = 0; i < n; i++) {
 		signed char c[64];
 
 		memcpy(c, b, 64);
-		rv_apply(c, mv[i], me);
-		int v = -rv_search(c, 3 - me, depth - 1, -be, -a, 0);
+		kc_apply(c, &mv[i]);
+		int v = -kc_search(c, 3 - me, depth - 1, -be, -a, ply + 1);
 
 		if (v > a)
 			a = v;
@@ -3397,283 +3438,341 @@ static int rv_search(const signed char *b, int me, int depth, int a, int be, int
 }
 
 /* Deeper and deeper until 0.9 s are used; the last full depth decides. */
-static int rv_best(const signed char *b)
+static int kc_best(const signed char *b0, KMove *best)
 {
-	int mv[64], n = rv_moves(b, 2, mv), empty = 64 - rv_count(b, 1) - rv_count(b, 2), best = n ? mv[0] : -1;
+	KMove mv[64];
+	signed char b[64];
+	int n;
 
-	rv_abort = 0;
-	rv_nodes = 0;
-	rv_deadline = now_s() + 0.9;
-	for (int depth = 1; depth <= (empty < 12 ? empty : 12); depth++) {
-		int db = -1, bv = -2000000;
+	memcpy(b, b0, 64);
+	n = kc_gen(b, 2, mv);
+	if (!n)
+		return 0;
+	*best = mv[irand(n)];
+	kc_abort = 0;
+	kc_nodes = 0;
+	kc_deadline = now_s() + 0.9;
+	for (int depth = 1; depth <= 24 && n > 1; depth++) {
+		int bi = -1, bv = -10000000;
 
-		for (int i = 0; i < n && !rv_abort; i++) {
+		for (int i = 0; i < n && !kc_abort; i++) {
 			signed char c[64];
 
 			memcpy(c, b, 64);
-			rv_apply(c, mv[i], 2);
-			int v = -rv_search(c, 1, depth - 1, -1000000, 1000000, 0) * 4 + irand(4);
+			kc_apply(c, &mv[i]);
+			int v = -kc_search(c, 1, depth - 1, -1000000, 1000000, 1) * 4 + irand(4);
 
 			if (v > bv) {
 				bv = v;
-				db = mv[i];
+				bi = i;
 			}
 		}
-		if (rv_abort)
+		if (kc_abort)
 			break;
-		best = db;
+		*best = mv[bi];
+		if (bv > 4 * 90000)
+			break;		/* a sure win */
 	}
-	return best;
+	return 1;
 }
 
-static pthread_t rv_th;
-static volatile int rv_busy, rv_ready;
-static signed char rv_tb[64];
-static int rv_tmove, rv_gen, rv_tgen;
+static pthread_t kc_th;
+static volatile int kc_busy, kc_ready;
+static signed char kc_tb[64];
+static KMove kc_tmove;
+static int kc_tok, kc_gen_n, kc_tgen;
 
-static void *rv_think(void *arg)
+static void *kc_think(void *arg)
 {
 	(void)arg;
-	rv_tmove = rv_best(rv_tb);
-	rv_ready = 1;
-	rv_busy = 0;
+	kc_tok = kc_best(kc_tb, &kc_tmove);
+	kc_ready = 1;
+	kc_busy = 0;
 	return NULL;
 }
 
-static float rv_x(int sq) { return RV_OX + (sq & 7) * RV_S + RV_S / 2.0f; }
-static float rv_y(int sq) { return RV_OY + (sq >> 3) * RV_S + RV_S / 2.0f; }
-
-static void rv_start(void)
+static void kc_start(void)
 {
-	memset(rv_b, 0, sizeof(rv_b));
-	rv_b[27] = rv_b[36] = 2;
-	rv_b[28] = rv_b[35] = 1;
-	memcpy(rv_was, rv_b, sizeof(rv_was));
-	for (int i = 0; i < 64; i++)
-		rv_ft[i] = -9;
-	rv_side = 1;
-	rv_cx = 2;
-	rv_cy = 3;
-	rv_last = -1;
-	rv_wait = 0;
-	rv_anim = 0;
-	g_score = 2;
-	rv_gen++;
-	rv_ready = 0;
-}
-
-static void rv_end(void)
-{
-	int you = rv_count(rv_b, 1), ps4 = rv_count(rv_b, 2);
-	static char msg[48];
-
-	g_over = 1;
-	snprintf(msg, sizeof(msg), "%s  %d - %d", you > ps4 ? "You won" : you < ps4 ? "PS4 won" : "Draw", you, ps4);
-	g_msg = msg;
-	if (you > ps4) {
-		g_score += 100;
-		for (int i = 0; i < 6; i++)
-			p_emit(140 + i * 150, 260, 18, i & 1 ? 0x5dcaa5 : 0xfac775, 420, 4, 1.6f, 500, 0);
-	}
-}
-
-static void rv_play(int sq)
-{
-	int fl[64], n = rv_flips(rv_b, sq, rv_side, fl), mv[64], maxd = 0;
-
-	memcpy(rv_was, rv_b, sizeof(rv_was));
-	rv_b[sq] = (signed char)rv_side;
-	rv_ft[sq] = g_time;
-	for (int i = 0; i < n; i++) {
-		int d = abs((fl[i] >> 3) - (sq >> 3)) > abs((fl[i] & 7) - (sq & 7)) ?
-			abs((fl[i] >> 3) - (sq >> 3)) : abs((fl[i] & 7) - (sq & 7));
-
-		rv_b[fl[i]] = (signed char)rv_side;
-		rv_ft[fl[i]] = g_time + 0.12f + 0.07f * d;
-		if (d > maxd)
-			maxd = d;
-	}
-	rv_last = sq;
-	p_emit(rv_x(sq), rv_y(sq), 14, rv_side == 1 ? 0x9aa4b2 : 0xffffff, 220, 3, 0.4f, 0, 0);
-	if (n >= 4) {
-		char s[16];
-
-		snprintf(s, sizeof(s), "+%d", n);
-		pop_add(rv_x(sq), rv_y(sq) - 40, rv_side == 1 ? 0x5dcaa5 : 0xfac775, s);
-	}
-	g_score = rv_count(rv_b, 1);
-	rv_side = 3 - rv_side;
-	rv_anim = g_time + 0.45f + 0.07f * maxd;
-	rv_wait = 0.4f;
-	if (!rv_moves(rv_b, rv_side, mv)) {
-		if (!rv_moves(rv_b, 3 - rv_side, mv)) {
-			rv_end();
-			return;
+	memset(kc_b, 0, sizeof(kc_b));
+	for (int sq = 0; sq < 64; sq++)
+		if (((sq >> 3) + (sq & 7)) & 1) {
+			if (sq < 24)
+				kc_b[sq] = 3;
+			else if (sq >= 40)
+				kc_b[sq] = 1;
 		}
-		pop_add(1130, RV_OY + 330, GREY, rv_side == 1 ? "You have no move" : "PS4 has no move");
-		rv_side = 3 - rv_side;
+	kc_side = 1;
+	kc_n = kc_gen(kc_b, 1, kc_mv);
+	kc_cx = 2;
+	kc_cy = 5;
+	kc_seln = 0;
+	kc_quiet = 0;
+	kc_lf = kc_lt = -1;
+	kc_at = 99;
+	kc_wait = 0;
+	kc_gen_n++;
+	kc_ready = 0;
+}
+
+static float kc_anim_len(void) { return kc_at < 99 ? 0.2f * (kc_am.np - 1) : 0; }
+
+static void kc_play(const KMove *m, int show)
+{
+	int p = kc_b[(int)m->p[0]], t = m->p[m->np - 1], was_king = kc_isking(p);
+
+	kc_am = *m;
+	kc_ap = (signed char)p;
+	for (int i = 0; i < m->nc; i++) {
+		kc_acap[i] = kc_b[(int)m->c[i]];
+		p_emit(kc_x(m->c[i]), kc_y(m->c[i]), 22, kc_own(kc_acap[i]) == 1 ? 0xd2433a : 0x3a3f48,
+		       260, 4.5f, 0.7f, 0, 0);
+	}
+	kc_at = show ? 0 : 99;
+	kc_apply(kc_b, m);
+	kc_lf = m->p[0];
+	kc_lt = t;
+	kc_seln = 0;
+	kc_quiet = m->nc || !kc_isking(p) ? 0 : kc_quiet + 1;
+	if (kc_side == 1) {
+		g_score += 10 * m->nc;
+		if (m->nc >= 2) {
+			char s[16];
+
+			snprintf(s, sizeof(s), "x%d", m->nc);
+			pop_add(kc_x(t), kc_y(t) - 50, 0xfac775, s);
+		}
+	}
+	if (!was_king && kc_isking(kc_b[t])) {
+		p_emit(kc_x(t), kc_y(t), 20, 0xf2c84b, 240, 3, 0.7f, 0, 1);
+		pop_add(kc_x(t), kc_y(t) - 50, 0xf2c84b, "King");
+		if (kc_side == 1)
+			g_score += 20;
+	}
+	kc_side = 3 - kc_side;
+	kc_n = kc_gen(kc_b, kc_side, kc_mv);
+	kc_wait = 0.35f;
+	if (!kc_n) {
+		g_over = 1;
+		g_msg = kc_side == 2 ? "You won" : "PS4 won";
+		if (kc_side == 2) {
+			g_score += 100;
+			for (int i = 0; i < 6; i++)
+				p_emit(140 + i * 150, 260, 18, i & 1 ? 0x5dcaa5 : 0xfac775, 420, 4, 1.6f, 500, 0);
+		}
+	} else if (kc_quiet >= 50) {
+		g_over = 1;
+		g_msg = "Draw";
 	}
 }
 
-static void rv_update(float dt)
+static void kc_update(float dt)
 {
-	rv_wait = fmaxf(0, rv_wait - dt);
-	if (rv_ready) {
-		rv_ready = 0;
-		if (rv_tgen == rv_gen && rv_side == 2 && !g_over && rv_tmove >= 0)
-			rv_play(rv_tmove);
+	if (kc_at < 99)
+		kc_at += dt;
+	kc_wait = fmaxf(0, kc_wait - dt);
+	if (kc_ready) {
+		kc_ready = 0;
+		if (kc_tgen == kc_gen_n && kc_side == 2 && !g_over && kc_tok)
+			kc_play(&kc_tmove, 1);
 	}
-	if (rv_side == 2) {
-		if (!rv_busy && !rv_ready && rv_wait <= 0 && g_time >= rv_anim) {
+	if (kc_side == 2) {
+		if (!kc_busy && !kc_ready && !g_over && kc_wait <= 0 && kc_at >= kc_anim_len()) {
 			pthread_attr_t at;
 
-			memcpy(rv_tb, rv_b, 64);
-			rv_tgen = rv_gen;
-			rv_busy = 1;
+			memcpy(kc_tb, kc_b, 64);
+			kc_tgen = kc_gen_n;
+			kc_busy = 1;
 			pthread_attr_init(&at);
 			pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-			if (pthread_create(&rv_th, &at, rv_think, NULL)) {
-				rv_busy = 0;
-				rv_play(rv_best(rv_b));
+			if (pthread_create(&kc_th, &at, kc_think, NULL)) {
+				KMove m;
+
+				kc_busy = 0;
+				if (kc_best(kc_b, &m))
+					kc_play(&m, 1);
 			}
 			pthread_attr_destroy(&at);
 		}
 		return;
 	}
-	if (kpr[K_L] && rv_cx > 0) rv_cx--;
-	if (kpr[K_R] && rv_cx < 7) rv_cx++;
-	if (kpr[K_U] && rv_cy > 0) rv_cy--;
-	if (kpr[K_D] && rv_cy < 7) rv_cy++;
-	if (!kpr[K_X] || g_time < rv_anim)
+	if (kc_at < kc_anim_len())
 		return;
-	if (rv_flips(rv_b, rv_cy * 8 + rv_cx, 1, NULL))
-		rv_play(rv_cy * 8 + rv_cx);
-	else
+	if (kpr[K_L] && kc_cx > 0) kc_cx--;
+	if (kpr[K_R] && kc_cx < 7) kc_cx++;
+	if (kpr[K_U] && kc_cy > 0) kc_cy--;
+	if (kpr[K_D] && kc_cy < 7) kc_cy++;
+	if (kpr[K_SQ] || kpr[K_TRI])
+		kc_seln = 0;
+	if (!kpr[K_X])
+		return;
+	int sq = kc_cy * 8 + kc_cx, starts = 0, steps = 0;
+
+	for (int i = 0; i < kc_n; i++)
+		starts += kc_mv[i].p[0] == sq;
+	if (kc_seln <= 1 && kc_own(kc_b[sq]) == 1) {
+		if (starts) {
+			kc_seln = kc_seln == 1 && kc_sel[0] == sq ? 0 : 1;
+			kc_sel[0] = (signed char)sq;
+		} else {
+			kc_seln = 0;
+			g_shake = 4;
+			if (kc_n && kc_mv[0].nc)
+				pop_add(kc_x(sq), kc_y(sq) - 50, 0xff6b6b, "You must jump");
+		}
+		return;
+	}
+	if (!kc_seln)
+		return;
+	for (int i = 0; i < kc_n; i++) {
+		const KMove *m = &kc_mv[i];
+
+		if (m->np <= kc_seln || memcmp(m->p, kc_sel, kc_seln) || m->p[kc_seln] != sq)
+			continue;
+		steps++;
+		if (m->np == kc_seln + 1) {
+			kc_play(m, 0);
+			return;
+		}
+	}
+	if (steps) {
+		kc_sel[kc_seln++] = (signed char)sq;	/* more jumps to come */
+		p_emit(kc_x(sq), kc_y(sq), 10, 0xfac775, 200, 3, 0.4f, 0, 1);
+	} else {
 		g_shake = 4;
+	}
 }
 
-static void rv_bg(void)
+static void kc_bg(void)
 {
-	RRX(RV_OX - 22, RV_OY - 22, 8 * RV_S + 44, 8 * RV_S + 44, 14, 0x3b2a1c, 0x22170e, 1);
-	R(RV_OX - 4, RV_OY - 4, 8 * RV_S + 8, 8 * RV_S + 8, 0x0b2416);
+	RRX(KC_OX - 22, KC_OY - 22, 8 * KC_S + 44, 8 * KC_S + 44, 14, 0x5a3b24, 0x2e1d10, 1);
+	R(KC_OX - 4, KC_OY - 4, 8 * KC_S + 8, 8 * KC_S + 8, 0x1c120a);
 	for (int sq = 0; sq < 64; sq++) {
-		float x = RV_OX + (sq & 7) * RV_S, y = RV_OY + (sq >> 3) * RV_S;
-		float d = hypotf(rv_x(sq) - (RV_OX + 4 * RV_S), rv_y(sq) - (RV_OY + 4 * RV_S)) / (5.7f * RV_S);
+		float x = KC_OX + (sq & 7) * KC_S, y = KC_OY + (sq >> 3) * KC_S;
 
-		RRX(x + 2, y + 2, RV_S - 4, RV_S - 4, 4, mix(0x2f8a57, 0x1c6b3e, d), mix(0x24764a, 0x155533, d), 1);
+		if (((sq >> 3) + (sq & 7)) & 1)
+			RRX(x, y, KC_S, KC_S, 0, 0x2f6a4a, 0x235a3d, 1);
+		else
+			RRX(x, y, KC_S, KC_S, 0, 0xf1e6cd, 0xe2d3b3, 1);
 	}
-	for (int k = 0; k < 4; k++)
-		CIRC(RV_OX + (k & 1 ? 6 : 2) * RV_S, RV_OY + (k & 2 ? 6 : 2) * RV_S, 7, 0x0b2416);
-	RRX(980, RV_OY - 22, 300, 8 * RV_S + 44, 16, 0x161d26, 0x121820, 1);
+	RRX(980, KC_OY - 22, 300, 8 * KC_S + 44, 16, 0x161d26, 0x121820, 1);
 }
 
-/* A disc seen from the top, squeezed to sx (0..1) while it turns. */
-static void rv_disc(float cx, float cy, float r, float sx, int who)
+static void kc_piece(float cx, float cy, float r, int p)
 {
-	float p[64];
-	uint32_t top = who == 1 ? 0x2b3038 : 0xf4f3ee, edge = who == 1 ? 0x0c0e11 : 0xb9b8b0;
+	int me = kc_own(p);
+	uint32_t top = me == 1 ? 0xd2433a : 0x2b2f36, side = me == 1 ? 0x8a221c : 0x101215;
+	uint32_t rim = me == 1 ? 0xec6f64 : 0x50565f;
 
-	sx = fmaxf(sx, 0.06f);
-	for (int i = 0; i < 32; i++) {
-		float a = i * 0.19635f;
+	CIRCA(cx + 3, cy + 10, r, 0x000000, 0.35f);
+	CIRC(cx, cy + 6, r, side);
+	CIRC(cx, cy, r, top);
+	RINGA(cx, cy, r - 7, 3, rim, 0.9f);
+	RINGA(cx, cy, r - 15, 2, side, 0.6f);
+	GLW(cx - r * 0.35f, cy - r * 0.4f, r * 0.6f, WHITE, me == 1 ? 0.2f : 0.12f);
+	if (kc_isking(p)) {
+		float k = r / 42, c[14] = { cx - 18 * k, cy + 6 * k, cx - 21 * k, cy - 12 * k, cx - 9 * k, cy - 2 * k,
+					   cx, cy - 17 * k, cx + 9 * k, cy - 2 * k, cx + 21 * k, cy - 12 * k,
+					   cx + 18 * k, cy + 6 * k };
 
-		p[2 * i] = cx + 3 + cosf(a) * r * sx;
-		p[2 * i + 1] = cy + 6 + sinf(a) * r;
-	}
-	FILLPOLY(p, 32, 0x000000, 0.35f);
-	for (int i = 0; i < 32; i++) {
-		p[2 * i] -= 3;
-		p[2 * i + 1] -= 6;
-	}
-	FILLPOLY(p, 32, edge, 1);
-	for (int i = 0; i < 32; i++) {
-		float a = i * 0.19635f;
-
-		p[2 * i] = cx + cosf(a) * (r - 5) * sx;
-		p[2 * i + 1] = cy - 2 + sinf(a) * (r - 5);
-	}
-	FILLPOLY(p, 32, top, 1);
-	if (sx > 0.5f) {
-		GLW(cx - r * 0.3f * sx, cy - r * 0.4f, r * 0.55f, WHITE, who == 1 ? 0.12f : 0.35f);
-		RINGA(cx, cy - 2, (r - 12) * sx, 2, who == 1 ? 0x454c57 : 0xdcdbd3, 0.8f);
+		FILLPOLY(c, 7, 0xf2c84b, 1);
+		RRX(cx - 18 * k, cy + 5 * k, 36 * k, 8 * k, 2 * k, 0xf2c84b, 0xc99a2e, 1);
+		CIRC(cx - 21 * k, cy - 13 * k, 3 * k, 0xffe08a);
+		CIRC(cx, cy - 18 * k, 3 * k, 0xffe08a);
+		CIRC(cx + 21 * k, cy - 13 * k, 3 * k, 0xffe08a);
 	}
 }
 
-static void rv_side_card(const char *who, int me, float y)
+static void kc_side_card(const char *who, int me, float y)
 {
 	char s[16];
+	int n = 0, k = 0;
 
-	rv_disc(1024, y + 22, 20, 1, me);
+	for (int i = 0; i < 64; i++)
+		if (kc_own(kc_b[i]) == me) {
+			n++;
+			k += kc_isking(kc_b[i]);
+		}
+	kc_piece(1024, y + 22, 20, me == 1 ? 1 : 3);
 	T(&font_bold, 1056, y, who, WHITE);
-	snprintf(s, sizeof(s), "%d", rv_count(rv_b, me));
+	snprintf(s, sizeof(s), "%d", n);
 	TR(&font_title, 1256, y - 12, s, WHITE);
+	if (k) {
+		snprintf(s, sizeof(s), "%d king%s", k, k > 1 ? "s" : "");
+		T(&font_small, 1056, y + 44, s, 0xf2c84b);
+	}
 }
 
-static void rv_draw(void)
+static void kc_draw(void)
 {
-	float pulse = 0.5f + 0.5f * sinf(g_time * 5);
-	int mv[64], n = rv_side == 1 && !g_over ? rv_moves(rv_b, 1, mv) : 0;
+	float pulse = 0.5f + 0.5f * sinf(g_time * 5), al = kc_anim_len();
+	int anim = kc_at < al, from = kc_seln ? kc_sel[0] : -1, at = kc_seln ? kc_sel[kc_seln - 1] : -1;
+	int jumped[64] = { 0 };
 
+	if (kc_lf >= 0 && !g_over) {
+		RA(KC_OX + (kc_lf & 7) * KC_S, KC_OY + (kc_lf >> 3) * KC_S, KC_S, KC_S, 0xf2c84b, 0.25f);
+		RA(KC_OX + (kc_lt & 7) * KC_S, KC_OY + (kc_lt >> 3) * KC_S, KC_S, KC_S, 0xf2c84b, 0.35f);
+	}
+	/* pieces already jumped in a move you are still making */
+	for (int i = 0; i < kc_n && kc_seln > 1; i++)
+		if (!memcmp(kc_mv[i].p, kc_sel, kc_seln))
+			for (int j = 0; j < kc_seln - 1; j++)
+				jumped[(int)kc_mv[i].c[j]] = 1;
+	if (kc_seln)
+		RA(KC_OX + (at & 7) * KC_S, KC_OY + (at >> 3) * KC_S, KC_S, KC_S, 0x367bf0, 0.45f);
 	for (int sq = 0; sq < 64; sq++) {
-		float q = (g_time - rv_ft[sq]) / 0.32f;
-
-		if (!rv_b[sq])
+		if (!kc_b[sq] || sq == from || (anim && sq == kc_am.p[kc_am.np - 1]))
 			continue;
-		if (q < 0 && rv_was[sq]) {
-			rv_disc(rv_x(sq), rv_y(sq), 42, 1, rv_was[sq]);
-		} else if (q < 0) {
-			continue;
-		} else if (q < 1 && rv_was[sq] && rv_was[sq] != rv_b[sq]) {
-			float c = cosf(q * 3.14159f);
-
-			rv_disc(rv_x(sq), rv_y(sq) - sinf(q * 3.14159f) * 14, 42, fabsf(c), c > 0 ? rv_was[sq] : rv_b[sq]);
-		} else if (q < 1) {
-			float k = ease(fminf(1, q * 1.6f));
-
-			rv_disc(rv_x(sq), rv_y(sq) - (1 - k) * 30, 42 * (0.7f + 0.3f * k), 1, rv_b[sq]);
-		} else {
-			rv_disc(rv_x(sq), rv_y(sq), 42, 1, rv_b[sq]);
-		}
+		kc_piece(kc_x(sq), kc_y(sq), 40, kc_b[sq]);
+		if (jumped[sq])
+			CIRCA(kc_x(sq), kc_y(sq), 44, 0x235a3d, 0.6f);
 	}
-	if (rv_last >= 0)
-		CIRC(rv_x(rv_last), rv_y(rv_last) - 2, 6, 0xe24b4a);
-	for (int i = 0; i < n; i++)
-		CIRCA(rv_x(mv[i]), rv_y(mv[i]), 11, 0x0b2416, 0.55f);
-	if (!g_over && rv_side == 1) {
-		float x = RV_OX + rv_cx * RV_S, y = RV_OY + rv_cy * RV_S;
-		int ok = rv_flips(rv_b, rv_cy * 8 + rv_cx, 1, NULL);
-		uint32_t c = mix(ok ? ACCENT : 0x8b949e, WHITE, 0.3f * pulse);
+	if (kc_seln)
+		kc_piece(kc_x(at), kc_y(at) - 6, 42, kc_b[from]);
+	if (anim) {
+		float u = kc_at / 0.2f;
+		int seg = (int)u;
+		float k = ease(u - seg);
+		int a = kc_am.p[seg], b = kc_am.p[seg + 1];
 
-		if (ok) {
-			GLW(x + RV_S / 2.0f, y + RV_S / 2.0f, 70, ACCENT, 0.2f);
-			CIRCA(x + RV_S / 2.0f, y + RV_S / 2.0f, 36, 0x15181c, 0.5f);
-		}
-		R(x, y, RV_S, 5, c);
-		R(x, y + RV_S - 5, RV_S, 5, c);
-		R(x, y, 5, RV_S, c);
-		R(x + RV_S - 5, y, 5, RV_S, c);
+		for (int i = seg; i < kc_am.nc; i++)
+			kc_piece(kc_x(kc_am.c[i]), kc_y(kc_am.c[i]), 40, kc_acap[i]);
+		kc_piece(kc_x(a) + (kc_x(b) - kc_x(a)) * k, kc_y(a) + (kc_y(b) - kc_y(a)) * k - sinf(k * 3.14159f) * 22,
+			 42, kc_ap);
 	}
-	rv_side_card("PS4", 2, RV_OY + 4);
-	rv_side_card("You", 1, RV_OY + 8 * RV_S - 60);
+	/* where the picked-up piece can go, or which pieces can move */
+	if (!g_over && kc_side == 1 && !anim) {
+		for (int i = 0; i < kc_n; i++) {
+			const KMove *m = &kc_mv[i];
+
+			if (kc_seln && m->np > kc_seln && !memcmp(m->p, kc_sel, kc_seln))
+				CIRCA(kc_x(m->p[kc_seln]), kc_y(m->p[kc_seln]), 14, 0x0e2a1c, 0.6f);
+			else if (!kc_seln)
+				RINGA(kc_x(m->p[0]), kc_y(m->p[0]) - 1, 43, 3, m->nc ? 0xfac775 : ACCENT, 0.35f + 0.3f * pulse);
+		}
+		float x = KC_OX + kc_cx * KC_S, y = KC_OY + kc_cy * KC_S;
+		uint32_t c = mix(ACCENT, WHITE, 0.3f * pulse);
+
+		R(x, y, KC_S, 5, c);
+		R(x, y + KC_S - 5, KC_S, 5, c);
+		R(x, y, 5, KC_S, c);
+		R(x + KC_S - 5, y, 5, KC_S, c);
+	}
+	kc_side_card("PS4", 2, KC_OY + 4);
+	kc_side_card("You", 1, KC_OY + 8 * KC_S - 80);
 	{
-		int you = rv_count(rv_b, 1), ps4 = rv_count(rv_b, 2);
-		const char *st = g_over ? "Game over" : rv_side == 2 ? "PS4 is thinking" : "Your move";
-		uint32_t dot = g_over ? GREY : rv_side == 2 ? 0xfac775 : 0x5dcaa5;
-		float y = RV_OY + 110;
+		int must = !g_over && kc_side == 1 && kc_n && kc_mv[0].nc;
+		const char *st = g_over ? "Game over" : kc_side == 2 ? "PS4 is thinking" : must ? "You must jump" : "Your move";
+		uint32_t dot = g_over ? GREY : kc_side == 2 ? 0xfac775 : must ? 0xff9a52 : 0x5dcaa5;
+		float y = KC_OY + 130;
 
 		RRX(1000, y, 260, 62, 14, 0x1e2733, 0x1a222d, 1);
 		CIRC(1030, y + 31, 8, dot);
-		if (rv_side == 2 && !g_over)
+		if (kc_side == 2 && !g_over)
 			GLW(1030, y + 31, 26, dot, 0.4f * pulse);
 		T(&font_body, 1050, y + 13, st, WHITE);
-		/* share of the board */
-		y += 110;
-		RR(1004, y, 252, 16, 8, 0xe9e8e2);
-		if (you + ps4)
-			RR(1004, y, 252.0f * you / (you + ps4), 16, 8, 0x2b3038);
 		if (!g_over) {
-			TC(&font_small, 1130, RV_OY + 8 * RV_S - 200, "X  place a disc", GREY);
-			TC(&font_small, 1130, RV_OY + 8 * RV_S - 166, "You play black", GREY);
+			TC(&font_small, 1130, KC_OY + 8 * KC_S - 230, "X  pick up / move", GREY);
+			TC(&font_small, 1130, KC_OY + 8 * KC_S - 196, "Square  cancel", GREY);
 		}
 	}
 }
@@ -3698,7 +3797,7 @@ static const struct game games[10] = {
 	{ "Invaders", iv_start, iv_update, iv_draw, iv_bg },
 	{ "Pong", pg_start, pg_update, pg_draw, pg_bg },
 	{ "Sudoku", su_start, su_update, su_draw, su_bg },
-	{ "Reversi", rv_start, rv_update, rv_draw, rv_bg },
+	{ "Checkers", kc_start, kc_update, kc_draw, kc_bg },
 };
 
 /* Static parts of the playing screen: background, game box, panel texts. */
@@ -3891,11 +3990,12 @@ static void icon(int k, float cx, float cy)
 		break;
 	}
 	case 9:
-		RRX(cx - 92, cy - 72, 184, 144, 10, 0x2f8a57, 0x1c6b3e, 1);
-		rv_disc(cx - 40, cy - 30, 30, 1, 1);
-		rv_disc(cx + 40, cy - 30, 30, 1, 2);
-		rv_disc(cx - 40, cy + 34, 30, 1, 2);
-		rv_disc(cx + 40, cy + 34, 30, 0.35f, 1);
+		for (int k = 0; k < 9; k++)
+			RRX(cx - 81 + (k % 3) * 54, cy - 81 + (k / 3) * 54, 54, 54, 0,
+			    k & 1 ? 0x2f6a4a : 0xf1e6cd, k & 1 ? 0x235a3d : 0xe2d3b3, 1);
+		kc_piece(cx, cy - 58, 21, 3);
+		kc_piece(cx + 54, cy - 4, 21, 4);
+		kc_piece(cx, cy + 50, 21, 1);
 		break;
 	}
 }
