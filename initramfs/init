@@ -700,11 +700,26 @@ create_image() {
         [ "$size_mb" -lt "$min_mb" ] && size_mb=$min_mb
         msg "disk size from ps4_disk_size=$disk_size_arg: $size_mb MB"
     elif [ "$D" = windows ]; then
-        # Windows keeps itself in its own disk file (windows-disk.img, made
-        # later); this one only holds its small start-up system, so the
-        # smallest size, and the rest of the drive stays free for Windows.
+        # Windows keeps itself in its own disk file (windows-disk.img, made by
+        # its start-up when it first runs). This disk only holds that small
+        # start-up system, so it gets the smallest size, and the size asked
+        # here is Windows' own disk: at least 30 GB, with 16 GB of the drive
+        # always left free for the PS4 (Windows' start-up checks the same).
         size_mb=$min_mb
-        msg "disk size for Windows: $size_mb MB (smallest)"
+        win_max=$(( (${free_mb:-0} - size_mb) / 1024 - 16 ))
+        if [ "$win_max" -lt 30 ]; then
+            ui_error "Not enough free space for Windows: $(( ${free_mb:-0} / 1024 )) GB free on the PS4, $(( 46 + size_mb / 1024 )) GB needed"
+            return 1
+        fi
+        win_gb=40
+        [ "$win_gb" -gt "$win_max" ] && win_gb=$win_max
+        if [ -x /bin/fbui ]; then
+            gb=$(fbui disksize "$UI_IMG" 30 "$win_max" "$win_gb" $(( ${free_mb:-0} / 1024 )) 2>/dev/null)
+            case "$gb" in ''|*[!0-9]*) ;; *) win_gb=$gb ;; esac
+        fi
+        [ "$win_gb" -gt "$win_max" ] && win_gb=$win_max
+        [ "$win_gb" -lt 30 ] && win_gb=30
+        msg "disk size for Windows: $size_mb MB start-up disk, $win_gb GB Windows disk"
     elif [ -x /bin/fbui ]; then
         gb=$(fbui disksize "$UI_IMG" $(( min_mb / 1024 )) $(( max_mb / 1024 )) $(( size_mb / 1024 )) \
                  $(( ${free_mb:-0} / 1024 )) 2>/dev/null)
@@ -717,6 +732,7 @@ create_image() {
         ui_error "Installation failed: could not open the PS4 drive for writing"
         return 1
     fi
+    [ "$D" = windows ] && [ -n "$win_gb" ] && echo "$win_gb" > /ps4hdd/home/windows-disk-size.txt
     if [ -f "$part" ]; then
         msg "removing /user/$HDD_IMG.part left by an install that was stopped"
         rm -f "$part"
