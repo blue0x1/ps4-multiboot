@@ -1890,6 +1890,41 @@ static int scan_tar(const char *dir, int npat, char **pat)
 }
 /* -------------------------------------------------------------------------- */
 
+/*
+ * A logo without the round disc the ring is drawn around (e.g. a wide
+ * monitor) gets a ring of radius ah / 2 + 20 at its centre; shrink such a
+ * logo, in place on a canvas of the same size, until every visible pixel is
+ * inside that ring.
+ */
+static void fit_logo(void)
+{
+	float rin = ah / 2.0f + 6, maxd = 0;
+
+	if (!avatar)
+		return;
+	for (uint32_t y = 0; y < ah; y++)
+		for (uint32_t x = 0; x < aw; x++) {
+			const unsigned char *p = avatar + ((size_t)y * aw + x) * 4;
+
+			if (p[3] > 230 && p[0] > 115 && p[2] > 115 && p[1] < 90)
+				return;		/* has a disc: the ring follows it */
+			if (p[3] > 40)
+				maxd = fmaxf(maxd, hypotf(x + 0.5f - aw / 2.0f, y + 0.5f - ah / 2.0f));
+		}
+	if (maxd <= rin)
+		return;
+	int sw, sh;
+	unsigned char *sc = scale_rgba(avatar, (int)aw, (int)ah, rin / maxd, &sw, &sh);
+
+	if (!sc)
+		return;
+	memset(avatar, 0, (size_t)aw * ah * 4);
+	for (int y = 0; y < sh && y < (int)ah; y++)
+		memcpy(avatar + ((size_t)(y + ((int)ah - sh) / 2) * aw + ((int)aw - sw) / 2) * 4,
+		       sc + (size_t)y * sw * 4, (size_t)(sw < (int)aw ? sw : (int)aw) * 4);
+	free(sc);
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "";
@@ -1911,6 +1946,7 @@ int main(int argc, char **argv)
 	if (getenv("FBUI_NAME"))
 		distro_name = getenv("FBUI_NAME");
 	load_avatar(argv[2]);
+	fit_logo();
 	if (fb_open() < 0)
 		fb = NULL;
 	if (fb)
