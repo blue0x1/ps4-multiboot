@@ -1189,14 +1189,25 @@ static void bar(int permille)
 	text(&font_small, -1, y + 34, s, GREY);
 }
 
+#include "fbui_games.h"
+
+static int play_button;		/* progress / busy pages: "X  Play a game" */
+
 /* Static part of a message/progress page into bb_static. */
 static void page_static(const char *label, uint32_t color, const char *hint)
 {
 	header();
 	clear_lower();
 	text(&font_body, -1, lower_top(), label, color);
+	if (play_button) {
+		const char *l = "X   Play a game";
+		int bw = 340, bh = 64, x = (W - bw) / 2, y = lower_top() + 170;
+
+		pill(x, y, bw, bh, STYLE_BLUE.ftop, STYLE_BLUE.fbot, 0, 0);
+		text(&font_bold, x + (bw - text_w(&font_bold, l)) / 2, y + (bh - font_bold.height) / 2 + 2, l, WHITE);
+	}
 	if (hint)
-		text(&font_small, -1, lower_top() + 150, hint, GREY);
+		text(&font_small, -1, lower_top() + (play_button ? 262 : 150), hint, GREY);
 	memcpy(bb_static, bb, (size_t)W * H * 4);
 }
 
@@ -1235,8 +1246,10 @@ static void *prog_draw(void *unused)
 		int pm = prog_permille();
 
 		memcpy(bb, bb_static, (size_t)W * H * 4);
-		bar(pm);
-		scene(pm / 1000.0f);
+		if (!games_frame(pm)) {
+			bar(pm);
+			scene(pm / 1000.0f);
+		}
 		blit();
 		if (end)
 			return NULL;
@@ -1260,6 +1273,8 @@ static int progress(int from, int to, unsigned long long size, const char *label
 	prog_to = to;
 	prog_size = size;
 	if (fb) {
+		play_button = 1;
+		games_setup(label);
 		page_static(label, WHITE, "Please do not turn off your PS4");
 		drawing = pthread_create(&th, NULL, prog_draw, NULL) == 0;
 	}
@@ -1311,6 +1326,8 @@ static void busy(const char *label)
 			pause();
 		return;
 	}
+	play_button = 1;
+	games_setup(label);
 	page_static(label, WHITE, "Please do not turn off your PS4");
 	bar(1000);
 	memcpy(bb_static, bb, (size_t)W * H * 4);
@@ -1319,7 +1336,8 @@ static void busy(const char *label)
 		double t0 = now_s();
 
 		memcpy(bb, bb_static, (size_t)W * H * 4);
-		scene(-1);
+		if (!games_frame(-1))
+			scene(-1);
 		blit();
 		double used = now_s() - t0;	/* about 30 frames per second */
 
