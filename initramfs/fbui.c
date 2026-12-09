@@ -1273,8 +1273,7 @@ static int progress(int from, int to, unsigned long long size, const char *label
 	prog_to = to;
 	prog_size = size;
 	if (fb) {
-		play_button = 1;
-		games_setup(label);
+		play_button = games_setup(label);
 		page_static(label, WHITE, "Please do not turn off your PS4");
 		drawing = pthread_create(&th, NULL, prog_draw, NULL) == 0;
 	}
@@ -1326,8 +1325,7 @@ static void busy(const char *label)
 			pause();
 		return;
 	}
-	play_button = 1;
-	games_setup(label);
+	play_button = games_setup(label);
 	page_static(label, WHITE, "Please do not turn off your PS4");
 	bar(1000);
 	memcpy(bb_static, bb, (size_t)W * H * 4);
