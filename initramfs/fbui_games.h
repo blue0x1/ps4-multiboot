@@ -9,6 +9,8 @@
  * Everything is laid out on a 1920x1080 grid and scaled to the screen.
  */
 
+#include "fbui_sound.h"
+
 /* ---- input ---------------------------------------------------------------- */
 
 enum { K_L, K_R, K_U, K_D, K_X, K_O, K_TRI, K_SQ, NK };
@@ -660,6 +662,8 @@ static void sn_update(float dt)
 			sn_px[sn_n - 1] = sn_x[sn_n - 1];
 			sn_py[sn_n - 1] = sn_y[sn_n - 1];
 			g_score += 10;
+			tone(W_SQUARE, 520, 1040, 0.08f, 0.35f, 0);
+			tone(W_TRI, 1040, 1300, 0.06f, 0.35f, 0.06f);
 			p_emit(sn_cx(nx), sn_cy(ny), 22, 0xe24b4a, 300, 4, 0.6f, 0, 1);
 			p_emit(sn_cx(nx), sn_cy(ny), 10, 0x9fe1cb, 220, 3, 0.5f, 0, 0);
 			pop_add(sn_cx(nx), sn_cy(ny) - 40, 0xfac775, "+10");
@@ -801,11 +805,14 @@ static int bk_hit(float x, float y)
 	float cx = 40 + c * BK_BW + BK_BW / 2, cy = BK_TOP + r * (BK_BH + 10) + BK_BH / 2;
 
 	if (--bk_hp[r][c]) {
+		tone(W_TRI, 1900, 1700, 0.05f, 0.45f, 0);
+		tone(W_SINE, 2850, 2850, 0.12f, 0.2f, 0);
 		p_emit(x, y, 8, 0xc9d1d9, 200, 2.5f, 0.35f, 0, 1);
 		return 1;
 	}
 	bk_left--;
 	g_score += 10 * (BK_R - r);
+	sfx_blip(420 + 90 * (BK_R - r), 0.4f);
 	p_emit(cx, cy, 16, bk_col(r), 260, 5, 0.8f, 900, 0);
 	p_emit(cx, cy, 6, WHITE, 200, 2.5f, 0.4f, 0, 1);
 	char s[16];
@@ -842,6 +849,11 @@ static void bk_update(float dt)
 		if (bk_puy > BK_PY - 12 && bk_puy < BK_PY + 24 && bk_pux > bk_px - 30 && bk_pux < bk_px + bk_pw + 30) {
 			bk_pu = 0;
 			bk_wide = 12;
+			{
+				static const float f[] = { 392, 523.3f, 659.3f, 784 };
+
+				notes(W_TRI, f, 4, 0.06f, 0.1f, 0.45f);
+			}
 			pop_add(bk_pux, BK_PY - 60, 0x85b7eb, "Wide paddle");
 			p_emit(bk_pux, BK_PY, 20, 0x85b7eb, 260, 3, 0.6f, 0, 1);
 		} else if (bk_puy > GBH) {
@@ -887,10 +899,13 @@ static void bk_update(float dt)
 			bk_vx = bk_sp * sinf(k * 1.05f);
 			bk_vy = -bk_sp * cosf(k * 1.05f);
 			bk_flash = 1;
+			sfx_blip(260, 0.45f);
 			p_emit(bk_bx, BK_PY, 6, WHITE, 180, 2, 0.3f, 0, 1);
 		}
 		if (bk_by > GBH) {
 			g_shake = 12;
+			if (bk_lives > 1)
+				tone(W_SAW, 330, 70, 0.45f, 0.35f, 0);
 			if (--bk_lives <= 0) {
 				g_over = 1;
 				return;
@@ -908,6 +923,7 @@ static void bk_update(float dt)
 	if (!bk_left) {
 		bk_sp = fminf(bk_sp + 60, 1150);
 		pop_add(GBW / 2.0f, 500, WHITE, "Next wave");
+		sfx_chime(659.3f);
 		bk_wave();
 		bk_serve();
 	}
@@ -1422,9 +1438,12 @@ static void ch_play(CMove m)
 			 cap ? "x" : "-", 'a' + (m.t & 7), '8' - (m.t >> 3), m.pr ? "=Q" : "");
 	if (h[0] == ' ')
 		memmove(h, h + 1, strlen(h));
+	sfx_click();
 	if (cap) {
 		static const int pts[7] = { 0, 1, 3, 3, 5, 9, 0 };
 
+		tone(W_NOISE, 3000, 800, 0.12f, 0.45f, 0.03f);
+		tone(W_SINE, 150, 70, 0.12f, 0.6f, 0.03f);
 		if (cap >> 3) {
 			if (ch_ncapb < 16) ch_capb[ch_ncapb++] = cap;
 			g_score += pts[cap & 7] * 10;
@@ -1447,6 +1466,10 @@ static void ch_play(CMove m)
 
 	if (check && strlen(h) < 9)
 		strcat(h, ch_nmoves ? "+" : "#");
+	if (check && ch_nmoves) {
+		tone(W_SQUARE, 880, 880, 0.08f, 0.25f, 0.08f);
+		tone(W_SQUARE, 1175, 1175, 0.12f, 0.25f, 0.17f);
+	}
 	ch_nh++;
 	if (!ch_nmoves) {
 		g_over = 1;
@@ -1510,6 +1533,7 @@ static void ch_update(float dt)
 		for (int i = 0; i < ch_nmoves; i++)
 			if (ch_moves[i].f == sq) {
 				ch_sel = sq;
+				sfx_blip(760, 0.2f);
 				return;
 			}
 		return;
@@ -1923,6 +1947,12 @@ static void as_update(float dt)
 			as_ship();
 	} else {
 		as_a += ((kheld[K_R] ? 1 : 0) - (kheld[K_L] ? 1 : 0)) * 4.2f * dt;
+		static float thrust_t;
+
+		if (kheld[K_U] && (thrust_t -= dt) <= 0) {
+			thrust_t = 0.07f;
+			tone(W_NOISE, 420, 300, 0.1f, 0.22f, 0);
+		}
 		if (kheld[K_U]) {
 			as_vx += sinf(as_a) * 520 * dt;
 			as_vy -= cosf(as_a) * 520 * dt;
@@ -1944,6 +1974,8 @@ static void as_update(float dt)
 					sh_vx[i] = sinf(as_a) * 950 + as_vx;
 					sh_vy[i] = -cosf(as_a) * 950 + as_vy;
 					as_cool = 0.18f;
+					tone_duty_next = 0.25f;
+					tone(W_SQUARE, 1500, 280, 0.11f, 0.25f, 0);
 					break;
 				}
 	}
@@ -1974,6 +2006,7 @@ static void as_update(float dt)
 				p_emit(rk_x[i], rk_y[i], r > 50 ? 26 : 14, 0x9a968c, 240, 4.5f, 0.9f, 0, 0);
 				p_emit(rk_x[i], rk_y[i], 8, 0xfac775, 320, 2.5f, 0.4f, 0, 1);
 				g_shake = fmaxf(g_shake, r / 18);
+				sfx_boom(r > 50 ? 0.75f : r > 25 ? 0.5f : 0.3f);
 				if (r > 25) {
 					as_rock(rk_x[i], rk_y[i], r / 2);
 					as_rock(rk_x[i], rk_y[i], r / 2);
@@ -1984,6 +2017,7 @@ static void as_update(float dt)
 			p_emit(as_x, as_y, 40, 0xef9f27, 380, 4, 1.1f, 0, 1);
 			p_emit(as_x, as_y, 20, WHITE, 260, 3, 0.8f, 0, 0);
 			g_shake = 16;
+			sfx_boom(1);
 			if (--as_lives <= 0) {
 				as_dead = 99;
 				g_over = 1;
@@ -2167,6 +2201,13 @@ static void tl_move(int dir)
 	tl_nmv = nmv;
 	tl_at = 0;
 	g_score += gain;
+	tone(W_NOISE, 2600, 900, 0.07f, 0.18f, 0);
+	if (gain) {
+		float f = 260 * powf(2, log2f((float)gain) / 4);
+
+		tone(W_SINE, f, f * 1.5f, 0.12f, 0.5f, 0.05f);
+		tone(W_TRI, f * 2, f * 2, 0.08f, 0.2f, 0.05f);
+	}
 	if (g_score > tl_best)
 		tl_best = g_score;
 	if (gain) {
@@ -2352,8 +2393,10 @@ static void mn_update(float dt)
 	if (kpr[K_R] && mn_cx < MN_W - 1) mn_cx++;
 	if (kpr[K_U] && mn_cy > 0) mn_cy--;
 	if (kpr[K_D] && mn_cy < MN_H - 1) mn_cy++;
-	if ((kpr[K_TRI] || kpr[K_SQ]) && !mn_open[mn_cy][mn_cx])
+	if ((kpr[K_TRI] || kpr[K_SQ]) && !mn_open[mn_cy][mn_cx]) {
 		mn_flag[mn_cy][mn_cx] ^= 1;
+		tone(W_SQUARE, mn_flag[mn_cy][mn_cx] ? 700 : 500, mn_flag[mn_cy][mn_cx] ? 1050 : 400, 0.06f, 0.25f, 0);
+	}
 	if (kpr[K_X] && !mn_flag[mn_cy][mn_cx] && !mn_open[mn_cy][mn_cx]) {
 		if (mn_first) {		/* the first opened cell and its neighbours are safe */
 			for (int k = 0; k < MN_N;) {
@@ -2382,10 +2425,22 @@ static void mn_update(float dt)
 			p_emit(cx, cy, 40, 0xef9f27, 420, 4.5f, 0.9f, 0, 1);
 			p_emit(cx, cy, 24, 0x5c6672, 300, 5, 1.1f, 500, 0);
 			g_shake = 18;
+			sfx_boom(1);
 			g_over = 1;
 			return;
 		}
-		mn_reveal(mn_cx, mn_cy, mn_cx, mn_cy);
+		{
+			int before = g_score;
+
+			mn_reveal(mn_cx, mn_cy, mn_cx, mn_cy);
+			if (g_score - before > 1) {
+				static const float f[] = { 523.3f, 659.3f, 784 };
+
+				notes(W_TRI, f, 3, 0.04f, 0.07f, 0.35f);
+			} else {
+				tone(W_SQUARE, 1150, 1150, 0.03f, 0.25f, 0);
+			}
+		}
 		int closed = 0;
 
 		for (int y = 0; y < MN_H; y++)
@@ -2630,8 +2685,13 @@ static void iv_update(float dt)
 		iv_boom_t[i] -= dt;
 	iv_step += dt * sp / 60;
 	if (iv_step > 1) {
+		static const float march[4] = { 98, 87.3f, 77.8f, 73.4f };
+		static int beat;
+
 		iv_step = 0;
 		iv_frame ^= 1;
+		tone(W_SQUARE, march[beat & 3], march[beat & 3] * 0.97f, 0.09f, 0.4f, 0);
+		beat++;
 	}
 	if (iv_dead > 0) {
 		iv_dead -= dt;
@@ -2639,6 +2699,8 @@ static void iv_update(float dt)
 		iv_px += ((kheld[K_R] ? 1 : 0) - (kheld[K_L] ? 1 : 0)) * 800 * dt;
 		iv_px = fmaxf(70, fminf(GBW - 70, iv_px));
 		if (kpr[K_X] && !iv_shot) {
+			tone_duty_next = 0.25f;
+			tone(W_SQUARE, 1100, 300, 0.13f, 0.25f, 0);
 			iv_shot = 1;
 			iv_sx = iv_px;
 			iv_sy = 880;
@@ -2652,6 +2714,8 @@ static void iv_update(float dt)
 	/* the bonus ship across the top */
 	if (!iv_ufo && (iv_ufo_t -= dt) <= 0) {
 		iv_ufo = frand() < 0.5f ? 1 : -1;
+		for (int i = 0; i < 6; i++)
+			tone(W_SINE, 700, 1100, 0.15f, 0.18f, i * 0.15f);
 		iv_ufo_x = iv_ufo > 0 ? -100 : GBW + 4;
 	}
 	if (iv_ufo) {
@@ -2663,6 +2727,12 @@ static void iv_update(float dt)
 			snprintf(s, sizeof(s), "+%d", pts);
 			g_score += pts;
 			pop_add(iv_ufo_x + 48, 110, 0xff6b6b, s);
+			sfx_boom(0.5f);
+			{
+				static const float f[] = { 784, 1046.5f, 1318.5f };
+
+				notes(W_SQUARE, f, 3, 0.07f, 0.1f, 0.25f);
+			}
 			p_emit(iv_ufo_x + 48, 60, 30, 0xff6b6b, 320, 4, 0.8f, 0, 1);
 			iv_shot = 0;
 			iv_ufo = 0;
@@ -2686,6 +2756,7 @@ static void iv_update(float dt)
 					iv_shot = 0;
 					g_score += 10 * (IV_R - r);
 					iv_burst(x + 6, y + 3);
+					tone(W_NOISE, 3200, 600, 0.16f, 0.4f, 0);
 					p_emit(x + 33, y + 24, 14, iv_col(r), 260, 4, 0.6f, 0, 1);
 				}
 				/* invaders walking through a shield wear it away */
@@ -2738,6 +2809,7 @@ static void iv_update(float dt)
 				p_emit(iv_px, 910, 40, WHITE, 360, 4, 1, 0, 1);
 				p_emit(iv_px, 910, 20, 0xef9f27, 280, 3, 0.8f, 0, 1);
 				g_shake = 14;
+				sfx_boom(0.8f);
 				if (--iv_lives <= 0) {
 					iv_dead = 99;
 					g_over = 1;
@@ -2858,6 +2930,7 @@ static void pg_update(float dt)
 		pg_vy = -pg_vy;
 		pg_by = fmaxf(46, fminf(GBH - 46, pg_by));
 		p_emit(pg_bx, pg_by < GBH / 2 ? 36 : GBH - 36, 5, 0xc9d1d9, 160, 2, 0.3f, 0, 1);
+		sfx_blip(240, 0.35f);
 	}
 	if (pg_vx < 0 && pg_bx < 90 && pg_bx > 50 && pg_by > pg_ly - 10 && pg_by < pg_ly + PG_PH + 10) {
 		float k = (pg_by - (pg_ly + PG_PH / 2)) / (PG_PH / 2), sp = fminf(hypotf(pg_vx, pg_vy) + 40, 1400);
@@ -2867,6 +2940,7 @@ static void pg_update(float dt)
 		pg_lf = 1;
 		g_score++;
 		p_emit(84, pg_by, 14, 0x6fa8ff, 300, 3, 0.45f, 0, 1);
+		sfx_blip(480, 0.4f);
 	}
 	if (pg_vx > 0 && pg_bx > GBW - 90 && pg_bx < GBW - 50 && pg_by > pg_ry - 10 && pg_by < pg_ry + PG_PH + 10) {
 		float k = (pg_by - (pg_ry + PG_PH / 2)) / (PG_PH / 2), sp = fminf(hypotf(pg_vx, pg_vy) + 40, 1400);
@@ -2875,6 +2949,7 @@ static void pg_update(float dt)
 		pg_vy = sp * sinf(k * 0.9f);
 		pg_rf = 1;
 		p_emit(GBW - 84, pg_by, 14, 0xff6b6b, 300, 3, 0.45f, 0, 1);
+		sfx_blip(440, 0.4f);
 	}
 	for (int i = PG_TRAIL - 1; i > 0; i--) {
 		pg_tx[i] = pg_tx[i - 1];
@@ -2884,6 +2959,7 @@ static void pg_update(float dt)
 	pg_ty[0] = pg_by;
 	if (pg_bx < 0) {
 		pg_rs++;
+		tone(W_TRI, 330, 110, 0.35f, 0.45f, 0);
 		p_emit(40, pg_by, 30, 0xff6b6b, 380, 4, 0.8f, 0, 1);
 		g_shake = 12;
 		pg_serve(1);
@@ -2891,6 +2967,7 @@ static void pg_update(float dt)
 	if (pg_bx > GBW) {
 		pg_ls++;
 		g_score += 10;
+		sfx_chime(659.3f);
 		p_emit(GBW - 40, pg_by, 30, 0x6fa8ff, 380, 4, 0.8f, 0, 1);
 		g_shake = 12;
 		pg_serve(-1);
@@ -3061,9 +3138,12 @@ static void su_put(int i, int v)
 {
 	su_cell[i] = (signed char)v;
 	su_t[i] = g_time;
-	if (!v)
+	if (!v) {
+		tone(W_NOISE, 2200, 1200, 0.05f, 0.25f, 0);
 		return;
+	}
 	if (v != su_sol[i]) {
+		sfx_buzz();
 		su_mist++;
 		su_bad_t = g_time;
 		g_shake = 6;
@@ -3074,6 +3154,8 @@ static void su_put(int i, int v)
 		g_score += 10;
 	}
 	p_emit(su_x(i % 9), su_y(i / 9), 12, 0x79b8ff, 200, 3, 0.45f, 0, 1);
+	tone(W_TRI, 880, 880, 0.09f, 0.4f, 0);
+	tone(W_SINE, 1760, 1760, 0.12f, 0.15f, 0);
 	/* A finished row, column or box sparkles. */
 	{
 		int r = i / 9, c = i % 9, br = r / 3 * 3, bc = c / 3 * 3, okr = 1, okc = 1, okb = 1;
@@ -3088,8 +3170,12 @@ static void su_put(int i, int v)
 			if (okc) su_t[k * 9 + c] = g_time + 0.03f * abs(k - r);
 			if (okb) su_t[(br + k / 3) * 9 + bc + k % 3] = g_time + 0.03f * k;
 		}
-		if (okr || okc || okb)
+		if (okr || okc || okb) {
+			static const float f[] = { 659.3f, 784, 1046.5f };
+
 			g_score += 20 * (okr + okc + okb);
+			notes(W_SINE, f, 3, 0.07f, 0.25f, 0.4f);
+		}
 	}
 	su_check_done();
 }
@@ -3120,6 +3206,7 @@ static void su_update(float dt)
 	if (su_given[i] || su_hint[i])
 		return;
 	if (kpr[K_X]) {
+		sfx_blip(700, 0.2f);
 		su_pad = 1;
 		if (su_cell[i])
 			su_pv = su_cell[i] - 1;
@@ -3128,6 +3215,7 @@ static void su_update(float dt)
 	} else if (kpr[K_TRI] && su_cell[i] != su_sol[i]) {
 		su_hint[i] = 1;
 		su_hints++;
+		sfx_chime(523.3f);
 		su_got[i] = 1;
 		su_cell[i] = su_sol[i];
 		su_t[i] = g_time;
@@ -3528,6 +3616,16 @@ static void kc_play(const KMove *m, int show)
 		       260, 4.5f, 0.7f, 0, 0);
 	}
 	kc_at = show ? 0 : 99;
+	if (show) {			/* one click per step of the shown move */
+		for (int i = 1; i < m->np; i++) {
+			tone(W_NOISE, 5200, 2400, 0.025f, 0.5f, 0.2f * i - 0.02f);
+			tone(W_SINE, 210, 90, 0.07f, 0.8f, 0.2f * i - 0.02f);
+		}
+	} else {
+		sfx_click();
+	}
+	for (int i = 0; i < m->nc; i++)
+		tone(W_NOISE, 2600, 500, 0.14f, 0.4f, (show ? 0.2f * (i + 1) : 0.05f + 0.08f * i));
 	kc_apply(kc_b, m);
 	kc_lf = m->p[0];
 	kc_lt = t;
@@ -3545,6 +3643,7 @@ static void kc_play(const KMove *m, int show)
 	if (!was_king && kc_isking(kc_b[t])) {
 		p_emit(kc_x(t), kc_y(t), 20, 0xf2c84b, 240, 3, 0.7f, 0, 1);
 		pop_add(kc_x(t), kc_y(t) - 50, 0xf2c84b, "King");
+		sfx_chime(987.8f);
 		if (kc_side == 1)
 			g_score += 20;
 	}
@@ -3612,10 +3711,12 @@ static void kc_update(float dt)
 	if (kc_seln <= 1 && kc_own(kc_b[sq]) == 1) {
 		if (starts) {
 			kc_seln = kc_seln == 1 && kc_sel[0] == sq ? 0 : 1;
+			sfx_blip(kc_seln ? 760 : 500, 0.2f);
 			kc_sel[0] = (signed char)sq;
 		} else {
 			kc_seln = 0;
 			g_shake = 4;
+			sfx_buzz();
 			if (kc_n && kc_mv[0].nc)
 				pop_add(kc_x(sq), kc_y(sq) - 50, 0xff6b6b, "You must jump");
 		}
@@ -3636,6 +3737,8 @@ static void kc_update(float dt)
 	}
 	if (steps) {
 		kc_sel[kc_seln++] = (signed char)sq;	/* more jumps to come */
+		sfx_click();
+		tone(W_NOISE, 2600, 500, 0.14f, 0.4f, 0.05f);
 		p_emit(kc_x(sq), kc_y(sq), 10, 0xfac775, 200, 3, 0.4f, 0, 1);
 	} else {
 		g_shake = 4;
@@ -4097,6 +4200,10 @@ static int games_frame(int pm)
 		picker(pm);
 		return 1;
 	case 1:
+		if (kpr[K_L] || kpr[K_R] || kpr[K_U] || kpr[K_D])
+			sfx_blip(620, 0.15f);
+		if (kpr[K_X])
+			sfx_blip(940, 0.25f);
 		if (kpr[K_L] && g_sel % PK_COLS) g_sel--;
 		if (kpr[K_R] && g_sel % PK_COLS < PK_COLS - 1) g_sel++;
 		if (kpr[K_U] && g_sel >= PK_COLS) g_sel -= PK_COLS;
@@ -4126,6 +4233,16 @@ static int games_frame(int pm)
 				g_begin();
 		} else {
 			games[g_game].update(dt);
+			if (g_over) {		/* the game just ended */
+				const char *m = g_msg ? g_msg : "";
+
+				if ((!strncmp(m, "You won", 7)) || !strncmp(m, "Solved", 6))
+					sfx_win();
+				else if (strncmp(m, "Draw", 4))
+					sfx_lose();
+				else
+					sfx_chime(523.3f);
+			}
 		}
 		p_update(dt);
 		pop_update(dt);
