@@ -605,7 +605,7 @@ first_boot_install() {
     [ -x /bin/mke2fs ] || { msg "hdd: mke2fs missing in initramfs"; return 1; }
 
     ui_welcome nousb
-    from=0; [ "$img_created" = 1 ] && from=25
+    from=0; [ "$img_created" = 1 ] && from=${create_pct:-25}
     msg "installing $DNAME into /user/$HDD_IMG (about 10 minutes, do not turn off)"
     ui_step "$from" "Preparing the $DNAME disk"
     /bin/mke2fs -q -F -t ext4 -L "$DLABEL" -m 1 /dev/mapper/distimg > /dev/kmsg 2>&1 \
@@ -641,13 +641,20 @@ HDD_KEEP_FREE_MB=10240  # always left free for the PS4 itself
 # HDD_ROOM_MB, rounded up to an even number of GB, at least HDD_MIN_MB. XZ
 # Utils reads the unpacked size from the archive's index in a moment; other
 # archives are guessed at four times their size.
-min_image_mb() {
+# Unpacked size of the distro's archive, in MB (a guess for .gz and .bz2).
+archive_mb() {
     local f="/ps4hdd/$HDD_TAR" mb=""
     case "$f" in
         *.xz) [ -x /bin/xz-mt ] && mb=$(xz-mt --robot -l "$f" 2>/dev/null \
                   | awk '$1 == "totals" { printf "%d", $5 / 1048576 + 1 }') ;;
     esac
     [ -n "$mb" ] || mb=$(( $(stat -c %s "$f" 2>/dev/null || echo 0) * 4 / 1048576 ))
+    echo "$mb"
+}
+
+min_image_mb() {
+    local mb
+    mb=$(archive_mb)
     mb=$(( (mb + HDD_ROOM_MB + 2047) / 2048 * 2048 ))
     [ "$mb" -lt "$HDD_MIN_MB" ] && mb=$HDD_MIN_MB
     echo "$mb"
@@ -716,7 +723,13 @@ create_image() {
     fi
     msg "creating /user/$HDD_IMG ($((size_mb / 1024)) GB, a few minutes, do not turn off)"
     bytes=$((size_mb * 1048576))
-    if head -c "$bytes" /dev/zero | ui_progress 0 25 "$bytes" "Creating the $DNAME disk on your PS4" \
+    # The bar is shared by the work: writing the disk, then unpacking the
+    # archive (counted 4 times, it is slower per MB). Windows' archive is tiny,
+    # so its disk takes almost the whole bar.
+    create_pct=$(( size_mb * 100 / (size_mb + 4 * $(archive_mb) + 1) ))
+    [ "$create_pct" -lt 25 ] && create_pct=25
+    [ "$create_pct" -gt 95 ] && create_pct=95
+    if head -c "$bytes" /dev/zero | ui_progress 0 "$create_pct" "$bytes" "Creating the $DNAME disk on your PS4" \
            > "$part" && sync && [ "$(stat -c %s "$part")" = "$bytes" ] \
            && mv "$part" "/ps4hdd/$HDD_IMG" && sync; then
         img_created=1
