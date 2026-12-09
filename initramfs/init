@@ -46,7 +46,11 @@ if [ -z "$rootwait" ]; then
     [ -r /key/eap_hdd_key.bin ] && rootwait=10
 fi
 
-msg() { echo "ps4-linux: $*"; echo "ps4-linux: $*" > /dev/kmsg 2>/dev/null; }
+msg() { echo "ps4-linux: $*"; echo "ps4-linux: $*" > /dev/kmsg 2>/dev/null; echo "$*" >> /ps4-linux.log 2>/dev/null; }
+
+# A copy of this boot's messages on the PS4 drive (/user/home/ps4-linux-install.log,
+# readable over FTP), written while the drive is open for writing.
+log_to_hdd() { cp /ps4-linux.log /ps4hdd/home/ps4-linux-install.log 2>/dev/null; }
 
 # Writes the kernel log to the FAT32 boot partition (LABEL=PS4BOOT) so a boot
 # with no display or network can still be diagnosed on another computer.
@@ -671,6 +675,7 @@ create_image() {
     max_mb=$(( ${free_mb:-0} - HDD_KEEP_FREE_MB ))
     max_mb=$(( max_mb / 1024 * 1024 ))
     msg "disk size: minimum $min_mb MB, at most $max_mb MB (${free_mb:-?} MB free, $HDD_KEEP_FREE_MB MB kept for the PS4)"
+    msg "installing: id '$D', name '$DNAME', archive '$HDD_TAR', disk '$HDD_IMG', ps4_disk_size '$disk_size_arg'"
     if [ "$max_mb" -lt "$min_mb" ]; then
         ui_welcome
         ui_error "Not enough free space for $DNAME: $(( ${free_mb:-0} / 1024 )) GB free on the PS4, $(( (min_mb + HDD_KEEP_FREE_MB) / 1024 )) GB needed"
@@ -714,9 +719,10 @@ create_image() {
     if head -c "$bytes" /dev/zero | ui_progress 0 25 "$bytes" "Creating the $DNAME disk on your PS4" \
            > "$part" && sync && [ "$(stat -c %s "$part")" = "$bytes" ] \
            && mv "$part" "/ps4hdd/$HDD_IMG" && sync; then
-        mount -o remount,ro /ps4hdd
         img_created=1
         msg "image created"
+        log_to_hdd
+        mount -o remount,ro /ps4hdd
         return 0
     fi
     ui_error "Installation failed: could not create the $DNAME disk"
