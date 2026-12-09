@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Chokri Hammedi (blue0x1) <https://github.com/blue0x1> */
 /*
  * Small games for the long waits (progress and busy pages), included by
- * fbui.c. X on the waiting page opens a picker of 8 games; a game runs on the
+ * fbui.c. X on the waiting page opens a picker of 10 games; a game runs on the
  * left of the screen while the right panel keeps showing the logo, the
  * progress and the time left. O goes back (game -> picker -> waiting page).
  * When the wait ends the game just closes with the page.
@@ -2936,6 +2936,750 @@ static void pg_draw(void)
 
 /* ---- the list ---------------------------------------------------------------- */
 
+/* ---- 9. sudoku --------------------------------------------------------------- */
+
+#define SU_C 98
+#define SU_OX 56.0f
+#define SU_OY 54.0f
+#define SU_GIVENS 30
+static signed char su_sol[81], su_cell[81], su_given[81], su_hint[81], su_got[81];
+static int su_cx, su_cy, su_pad, su_pv, su_hints, su_mist;
+static float su_t[81], su_clock, su_bad_t = -9;
+
+static int su_mask(const signed char *g, int i)
+{
+	int r = i / 9, c = i % 9, br = r / 3 * 3, bc = c / 3 * 3, m = 0x3fe;
+
+	for (int k = 0; k < 9; k++) {
+		m &= ~(1 << g[r * 9 + k]);
+		m &= ~(1 << g[k * 9 + c]);
+		m &= ~(1 << g[(br + k / 3) * 9 + bc + k % 3]);
+	}
+	return m & 0x3fe;
+}
+
+/* Solves g in place (random order when rnd), most constrained cell first.
+ * Returns the number of solutions found, at most lim. */
+static int su_solve(signed char *g, int lim, int rnd)
+{
+	int best = -1, bm = 0, bn = 10, tot = 0, ord[9];
+
+	for (int i = 0; i < 81; i++)
+		if (!g[i]) {
+			int m = su_mask(g, i), n = __builtin_popcount(m);
+
+			if (!n)
+				return 0;
+			if (n < bn) {
+				bn = n;
+				best = i;
+				bm = m;
+				if (n == 1)
+					break;
+			}
+		}
+	if (best < 0)
+		return 1;
+	for (int k = 0; k < 9; k++)
+		ord[k] = k + 1;
+	if (rnd)
+		for (int k = 8; k > 0; k--) {
+			int j = irand(k + 1), t = ord[k];
+
+			ord[k] = ord[j];
+			ord[j] = t;
+		}
+	for (int k = 0; k < 9 && tot < lim; k++)
+		if (bm & (1 << ord[k])) {
+			g[best] = (signed char)ord[k];
+			tot += su_solve(g, lim - tot, rnd);
+			if (tot && lim == 1)
+				return tot;	/* keep the solution */
+		}
+	g[best] = 0;
+	return tot;
+}
+
+static void su_start(void)
+{
+	signed char tmp[81];
+	int ord[81], givens = 81;
+
+	memset(su_sol, 0, sizeof(su_sol));
+	su_solve(su_sol, 1, 1);
+	memcpy(su_cell, su_sol, sizeof(su_cell));
+	for (int i = 0; i < 81; i++)
+		ord[i] = i;
+	for (int i = 80; i > 0; i--) {
+		int j = irand(i + 1), t = ord[i];
+
+		ord[i] = ord[j];
+		ord[j] = t;
+	}
+	/* Take numbers away while the puzzle keeps exactly one solution. */
+	for (int k = 0; k < 81 && givens > SU_GIVENS; k++) {
+		int i = ord[k], v = su_cell[i];
+
+		su_cell[i] = 0;
+		memcpy(tmp, su_cell, sizeof(tmp));
+		if (su_solve(tmp, 2, 0) != 1)
+			su_cell[i] = (signed char)v;
+		else
+			givens--;
+	}
+	for (int i = 0; i < 81; i++) {
+		su_given[i] = su_cell[i] != 0;
+		su_t[i] = -9;
+	}
+	memset(su_hint, 0, sizeof(su_hint));
+	memset(su_got, 0, sizeof(su_got));
+	su_cx = su_cy = 4;
+	su_pad = 0;
+	su_pv = 4;
+	su_hints = su_mist = 0;
+	su_clock = 0;
+	su_bad_t = -9;
+}
+
+static float su_x(int c) { return SU_OX + c * SU_C + SU_C / 2.0f; }
+static float su_y(int r) { return SU_OY + r * SU_C + SU_C / 2.0f; }
+
+static void su_check_done(void)
+{
+	for (int i = 0; i < 81; i++)
+		if (su_cell[i] != su_sol[i])
+			return;
+	g_over = 1;
+	g_msg = "Solved!";
+	g_score += 300 > (int)su_clock / 4 ? 300 - (int)su_clock / 4 : 0;
+	for (int r = 0; r < 9; r++)
+		for (int c = 0; c < 9; c++)
+			su_t[r * 9 + c] = g_time + 0.04f * (r + c);
+	for (int i = 0; i < 6; i++)
+		p_emit(140 + i * 150, 260, 18, i & 1 ? 0x5dcaa5 : 0xfac775, 420, 4, 1.6f, 500, 0);
+}
+
+static void su_put(int i, int v)
+{
+	su_cell[i] = (signed char)v;
+	su_t[i] = g_time;
+	if (!v)
+		return;
+	if (v != su_sol[i]) {
+		su_mist++;
+		su_bad_t = g_time;
+		g_shake = 6;
+		return;
+	}
+	if (!su_got[i]) {
+		su_got[i] = 1;
+		g_score += 10;
+	}
+	p_emit(su_x(i % 9), su_y(i / 9), 12, 0x79b8ff, 200, 3, 0.45f, 0, 1);
+	/* A finished row, column or box sparkles. */
+	{
+		int r = i / 9, c = i % 9, br = r / 3 * 3, bc = c / 3 * 3, okr = 1, okc = 1, okb = 1;
+
+		for (int k = 0; k < 9; k++) {
+			okr &= su_cell[r * 9 + k] == su_sol[r * 9 + k];
+			okc &= su_cell[k * 9 + c] == su_sol[k * 9 + c];
+			okb &= su_cell[(br + k / 3) * 9 + bc + k % 3] == su_sol[(br + k / 3) * 9 + bc + k % 3];
+		}
+		for (int k = 0; k < 9; k++) {
+			if (okr) su_t[r * 9 + k] = g_time + 0.03f * abs(k - c);
+			if (okc) su_t[k * 9 + c] = g_time + 0.03f * abs(k - r);
+			if (okb) su_t[(br + k / 3) * 9 + bc + k % 3] = g_time + 0.03f * k;
+		}
+		if (okr || okc || okb)
+			g_score += 20 * (okr + okc + okb);
+	}
+	su_check_done();
+}
+
+static void su_update(float dt)
+{
+	int i = su_cy * 9 + su_cx;
+
+	su_clock += dt;
+	if (su_pad) {
+		if (kpr[K_L] && su_pv % 3) su_pv--;
+		if (kpr[K_R] && su_pv % 3 < 2) su_pv++;
+		if (kpr[K_U] && su_pv >= 3) su_pv -= 3;
+		if (kpr[K_D] && su_pv < 6) su_pv += 3;
+		if (kpr[K_SQ] || kpr[K_TRI])
+			su_pad = 0;
+		if (kpr[K_X]) {
+			su_pad = 0;
+			su_put(i, su_pv + 1);
+		}
+		return;
+	}
+	if (kpr[K_L] && su_cx > 0) su_cx--;
+	if (kpr[K_R] && su_cx < 8) su_cx++;
+	if (kpr[K_U] && su_cy > 0) su_cy--;
+	if (kpr[K_D] && su_cy < 8) su_cy++;
+	i = su_cy * 9 + su_cx;
+	if (su_given[i] || su_hint[i])
+		return;
+	if (kpr[K_X]) {
+		su_pad = 1;
+		if (su_cell[i])
+			su_pv = su_cell[i] - 1;
+	} else if (kpr[K_SQ] && su_cell[i]) {
+		su_put(i, 0);
+	} else if (kpr[K_TRI] && su_cell[i] != su_sol[i]) {
+		su_hint[i] = 1;
+		su_hints++;
+		su_got[i] = 1;
+		su_cell[i] = su_sol[i];
+		su_t[i] = g_time;
+		p_emit(su_x(su_cx), su_y(su_cy), 16, 0x5dcaa5, 220, 3, 0.5f, 0, 1);
+		su_check_done();
+	}
+}
+
+static void su_bg(void)
+{
+	float w = 9 * SU_C;
+
+	RRX(SU_OX - 18, SU_OY - 18, w + 36, w + 36, 18, 0x2a3341, 0x1a212b, 1);
+	RRX(SU_OX - 6, SU_OY - 6, w + 12, w + 12, 10, 0x0b0f14, 0x0b0f14, 1);
+	for (int r = 0; r < 9; r++)
+		for (int c = 0; c < 9; c++) {
+			int alt = ((r / 3) + (c / 3)) & 1;
+
+			RRX(SU_OX + c * SU_C + 2, SU_OY + r * SU_C + 2, SU_C - 4, SU_C - 4, 6,
+			    alt ? 0x1d2530 : 0x19212b, alt ? 0x18202a : 0x151c25, 1);
+		}
+	RRX(980, SU_OY - 18, 300, w + 36, 16, 0x161d26, 0x121820, 1);
+}
+
+static void su_draw(void)
+{
+	static const uint32_t bars[9] = { 0x6fa8ff, 0x8fd65a, 0xff6b6b, 0xb9a4ff, 0xff9a52,
+					  0x5dcaa5, 0xfac775, 0xf08fc0, 0x7fd3e6 };
+	int ci = su_cy * 9 + su_cx, cv = su_cell[ci], left[10] = { 0 };
+	float pulse = 0.5f + 0.5f * sinf(g_time * 5);
+	char s[48];
+
+	for (int i = 0; i < 81; i++)
+		if (su_cell[i] == su_sol[i])
+			left[su_sol[i]]++;
+	/* highlights: row, column, box of the cursor, and the same number */
+	for (int i = 0; i < 81; i++) {
+		int r = i / 9, c = i % 9;
+		float x = SU_OX + c * SU_C + 2, y = SU_OY + r * SU_C + 2;
+		int near = !g_over && (r == su_cy || c == su_cx || (r / 3 == su_cy / 3 && c / 3 == su_cx / 3));
+
+		if (near)
+			RRX(x, y, SU_C - 4, SU_C - 4, 6, 0x24324a, 0x1f2b40, 0.75f);
+		if (!g_over && cv && su_cell[i] == cv && i != ci)
+			RRX(x, y, SU_C - 4, SU_C - 4, 6, 0x2d4f86, 0x26446f, 0.85f);
+		if (su_cell[i] && su_cell[i] != su_sol[i])
+			RRX(x, y, SU_C - 4, SU_C - 4, 6, 0x5a2328, 0x431b1f, 0.9f);
+		float q = (g_time - su_t[i]) / 0.5f;
+
+		if (q >= 0 && q < 1 && su_cell[i] == su_sol[i])
+			RRX(x, y, SU_C - 4, SU_C - 4, 6, 0x6fa8ff, 0x367bf0, 0.45f * (1 - q));
+	}
+	/* box lines */
+	for (int k = 1; k < 3; k++) {
+		R(SU_OX + k * 3 * SU_C - 3, SU_OY, 6, 9 * SU_C, 0x5b6b82);
+		R(SU_OX, SU_OY + k * 3 * SU_C - 3, 9 * SU_C, 6, 0x5b6b82);
+	}
+	for (int i = 0; i < 81; i++) {
+		int v = su_cell[i];
+		uint32_t col;
+
+		if (!v)
+			continue;
+		col = su_given[i] ? 0xe6edf3 : su_hint[i] ? 0x5dcaa5 : v != su_sol[i] ? 0xff6b6b : 0x79b8ff;
+		if (g_over)
+			col = mix(col, bars[v - 1], clampf((g_time - su_t[i]) / 0.3f) * 0.8f);
+		s[0] = (char)('0' + v);
+		s[1] = 0;
+		TC(&font_title, su_x(i % 9), su_y(i / 9) - font_title.height / GS / 2, s, col);
+	}
+	if (!g_over) {
+		float x = SU_OX + su_cx * SU_C, y = SU_OY + su_cy * SU_C;
+		uint32_t c = mix(ACCENT, WHITE, 0.3f * pulse);
+
+		GLW(x + SU_C / 2.0f, y + SU_C / 2.0f, 80, ACCENT, 0.12f + 0.08f * pulse);
+		R(x, y, SU_C, 5, c);
+		R(x, y + SU_C - 5, SU_C, 5, c);
+		R(x, y, 5, SU_C, c);
+		R(x + SU_C - 5, y, 5, SU_C, c);
+	}
+	/* number pad next to the cell */
+	if (su_pad && !g_over) {
+		float pw = 3 * 76 + 24, px = su_x(su_cx) + SU_C / 2.0f + 14, py = su_y(su_cy) - pw / 2;
+
+		if (px + pw > 9 * SU_C + SU_OX + 10)
+			px = su_x(su_cx) - SU_C / 2.0f - 14 - pw;
+		py = fmaxf(SU_OY - 10, fminf(py, SU_OY + 9 * SU_C + 10 - pw));
+		RRX(px + 8, py + 12, pw, pw, 22, 0x000000, 0x000000, 0.45f);
+		RRX(px - 3, py - 3, pw + 6, pw + 6, 24, 0x4b5a70, 0x2f3a4a, 1);
+		RRX(px, py, pw, pw, 22, 0x1f2836, 0x161d27, 1);
+		for (int k = 0; k < 9; k++) {
+			float bx = px + 12 + (k % 3) * 76, by = py + 12 + (k / 3) * 76;
+			int sel = k == su_pv, full = left[k + 1] >= 9;
+
+			if (sel) {
+				GLW(bx + 36, by + 36, 60, ACCENT, 0.3f);
+				RRX(bx, by, 72, 72, 14, mix(ACCENT, WHITE, 0.2f), ACCENT, 1);
+			} else {
+				RRX(bx, by, 72, 72, 14, 0x2b3646, 0x232c3a, 1);
+			}
+			s[0] = (char)('1' + k);
+			s[1] = 0;
+			TC(&font_title, bx + 36, by + 36 - font_title.height / GS / 2, s,
+			   sel ? WHITE : full ? 0x4a5566 : 0xc9d1d9);
+		}
+	}
+	/* side card */
+	{
+		int t = (int)su_clock;
+		float y = SU_OY + 8;
+
+		T(&font_bold, 1004, y, "Sudoku", WHITE);
+		snprintf(s, sizeof(s), "%d:%02d", t / 60, t % 60);
+		TR(&font_bold, 1256, y, s, 0xc9d1d9);
+		y += 70;
+		snprintf(s, sizeof(s), "Mistakes  %d", su_mist);
+		T(&font_small, 1004, y, s, g_time - su_bad_t < 0.6f ? 0xff6b6b : GREY);
+		snprintf(s, sizeof(s), "Hints  %d", su_hints);
+		TR(&font_small, 1256, y, s, GREY);
+		y += 64;
+		for (int k = 0; k < 9; k++) {
+			float bx = 1004 + (k % 3) * 86, by = y + (k / 3) * 104;
+			int n = left[k + 1];
+
+			RRX(bx, by, 76, 90, 14, n >= 9 ? 0x17301f : 0x1e2733, n >= 9 ? 0x132619 : 0x1a222d, 1);
+			s[0] = (char)('1' + k);
+			s[1] = 0;
+			TC(&font_bold, bx + 38, by + 10, s, n >= 9 ? 0x5dcaa5 : WHITE);
+			RR(bx + 12, by + 66, 52, 8, 4, 0x2a3341);
+			if (n)
+				RR(bx + 12, by + 66, 52 * n / 9.0f, 8, 4, n >= 9 ? 0x5dcaa5 : bars[k]);
+		}
+		y += 3 * 104 + 30;
+		if (!g_over) {
+			const char *h[4] = { "X  write a number", "Square  rub out", "Triangle  hint", "" };
+
+			if (su_pad) {
+				h[0] = "X  put it in";
+				h[1] = "Square  close";
+				h[2] = "";
+			}
+			for (int k = 0; k < 3; k++)
+				if (*h[k])
+					TC(&font_small, 1130, y + k * 34, h[k], GREY);
+		}
+	}
+}
+
+/* ---- 10. reversi ------------------------------------------------------------- */
+
+#define RV_S 104
+#define RV_OX 86
+#define RV_OY 79
+static signed char rv_b[64], rv_was[64];	/* 0 empty, 1 you (black), 2 PS4 (white) */
+static int rv_side, rv_cx, rv_cy, rv_last;
+static float rv_ft[64], rv_wait, rv_anim;
+static const signed char rv_w[64] = {
+	100, -20, 10,  5,  5, 10, -20, 100,
+	-20, -50, -2, -2, -2, -2, -50, -20,
+	 10,  -2,  1,  1,  1,  1,  -2,  10,
+	  5,  -2,  1,  0,  0,  1,  -2,   5,
+	  5,  -2,  1,  0,  0,  1,  -2,   5,
+	 10,  -2,  1,  1,  1,  1,  -2,  10,
+	-20, -50, -2, -2, -2, -2, -50, -20,
+	100, -20, 10,  5,  5, 10, -20, 100,
+};
+
+/* Discs that a disc of `me` on sq would turn over (into out[]), or 0. */
+static int rv_flips(const signed char *b, int sq, int me, int *out)
+{
+	static const int dr[8] = { -1, -1, -1, 0, 0, 1, 1, 1 }, df[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+	int n = 0;
+
+	if (b[sq])
+		return 0;
+	for (int d = 0; d < 8; d++) {
+		int r = (sq >> 3) + dr[d], f = (sq & 7) + df[d], k = 0, tmp[8];
+
+		while (r >= 0 && r < 8 && f >= 0 && f < 8 && b[r * 8 + f] == 3 - me) {
+			tmp[k++] = r * 8 + f;
+			r += dr[d];
+			f += df[d];
+		}
+		if (k && r >= 0 && r < 8 && f >= 0 && f < 8 && b[r * 8 + f] == me) {
+			if (out)
+				memcpy(out + n, tmp, sizeof(int) * k);
+			n += k;
+		}
+	}
+	return n;
+}
+
+static int rv_moves(const signed char *b, int me, int *mv)
+{
+	int n = 0;
+
+	for (int sq = 0; sq < 64; sq++)
+		if (rv_flips(b, sq, me, NULL))
+			mv[n++] = sq;
+	return n;
+}
+
+static void rv_apply(signed char *b, int sq, int me)
+{
+	int fl[64], n = rv_flips(b, sq, me, fl);
+
+	b[sq] = (signed char)me;
+	for (int i = 0; i < n; i++)
+		b[fl[i]] = (signed char)me;
+}
+
+static int rv_count(const signed char *b, int me)
+{
+	int n = 0;
+
+	for (int i = 0; i < 64; i++)
+		n += b[i] == me;
+	return n;
+}
+
+static int rv_eval(const signed char *b, int me)
+{
+	int mv[64], s = 0, a = rv_moves(b, me, mv), o = rv_moves(b, 3 - me, mv);
+
+	if (!a && !o)
+		return (rv_count(b, me) - rv_count(b, 3 - me)) * 1000;
+	for (int i = 0; i < 64; i++)
+		s += b[i] == me ? rv_w[i] : b[i] ? -rv_w[i] : 0;
+	return s + 8 * (a - o);
+}
+
+static double rv_deadline;
+static long rv_nodes;
+static int rv_abort;
+
+static int rv_search(const signed char *b, int me, int depth, int a, int be, int passed)
+{
+	int mv[64], n;
+
+	if ((++rv_nodes & 511) == 0 && now_s() > rv_deadline)
+		rv_abort = 1;
+	if (rv_abort)
+		return 0;
+	if (!depth)
+		return rv_eval(b, me);
+	n = rv_moves(b, me, mv);
+	if (!n) {
+		if (passed)
+			return (rv_count(b, me) - rv_count(b, 3 - me)) * 1000;
+		return -rv_search(b, 3 - me, depth - 1, -be, -a, 1);
+	}
+	for (int i = 0; i < n; i++) {
+		signed char c[64];
+
+		memcpy(c, b, 64);
+		rv_apply(c, mv[i], me);
+		int v = -rv_search(c, 3 - me, depth - 1, -be, -a, 0);
+
+		if (v > a)
+			a = v;
+		if (a >= be)
+			break;
+	}
+	return a;
+}
+
+/* Deeper and deeper until 0.9 s are used; the last full depth decides. */
+static int rv_best(const signed char *b)
+{
+	int mv[64], n = rv_moves(b, 2, mv), empty = 64 - rv_count(b, 1) - rv_count(b, 2), best = n ? mv[0] : -1;
+
+	rv_abort = 0;
+	rv_nodes = 0;
+	rv_deadline = now_s() + 0.9;
+	for (int depth = 1; depth <= (empty < 12 ? empty : 12); depth++) {
+		int db = -1, bv = -2000000;
+
+		for (int i = 0; i < n && !rv_abort; i++) {
+			signed char c[64];
+
+			memcpy(c, b, 64);
+			rv_apply(c, mv[i], 2);
+			int v = -rv_search(c, 1, depth - 1, -1000000, 1000000, 0) * 4 + irand(4);
+
+			if (v > bv) {
+				bv = v;
+				db = mv[i];
+			}
+		}
+		if (rv_abort)
+			break;
+		best = db;
+	}
+	return best;
+}
+
+static pthread_t rv_th;
+static volatile int rv_busy, rv_ready;
+static signed char rv_tb[64];
+static int rv_tmove, rv_gen, rv_tgen;
+
+static void *rv_think(void *arg)
+{
+	(void)arg;
+	rv_tmove = rv_best(rv_tb);
+	rv_ready = 1;
+	rv_busy = 0;
+	return NULL;
+}
+
+static float rv_x(int sq) { return RV_OX + (sq & 7) * RV_S + RV_S / 2.0f; }
+static float rv_y(int sq) { return RV_OY + (sq >> 3) * RV_S + RV_S / 2.0f; }
+
+static void rv_start(void)
+{
+	memset(rv_b, 0, sizeof(rv_b));
+	rv_b[27] = rv_b[36] = 2;
+	rv_b[28] = rv_b[35] = 1;
+	memcpy(rv_was, rv_b, sizeof(rv_was));
+	for (int i = 0; i < 64; i++)
+		rv_ft[i] = -9;
+	rv_side = 1;
+	rv_cx = 2;
+	rv_cy = 3;
+	rv_last = -1;
+	rv_wait = 0;
+	rv_anim = 0;
+	g_score = 2;
+	rv_gen++;
+	rv_ready = 0;
+}
+
+static void rv_end(void)
+{
+	int you = rv_count(rv_b, 1), ps4 = rv_count(rv_b, 2);
+	static char msg[48];
+
+	g_over = 1;
+	snprintf(msg, sizeof(msg), "%s  %d - %d", you > ps4 ? "You won" : you < ps4 ? "PS4 won" : "Draw", you, ps4);
+	g_msg = msg;
+	if (you > ps4) {
+		g_score += 100;
+		for (int i = 0; i < 6; i++)
+			p_emit(140 + i * 150, 260, 18, i & 1 ? 0x5dcaa5 : 0xfac775, 420, 4, 1.6f, 500, 0);
+	}
+}
+
+static void rv_play(int sq)
+{
+	int fl[64], n = rv_flips(rv_b, sq, rv_side, fl), mv[64], maxd = 0;
+
+	memcpy(rv_was, rv_b, sizeof(rv_was));
+	rv_b[sq] = (signed char)rv_side;
+	rv_ft[sq] = g_time;
+	for (int i = 0; i < n; i++) {
+		int d = abs((fl[i] >> 3) - (sq >> 3)) > abs((fl[i] & 7) - (sq & 7)) ?
+			abs((fl[i] >> 3) - (sq >> 3)) : abs((fl[i] & 7) - (sq & 7));
+
+		rv_b[fl[i]] = (signed char)rv_side;
+		rv_ft[fl[i]] = g_time + 0.12f + 0.07f * d;
+		if (d > maxd)
+			maxd = d;
+	}
+	rv_last = sq;
+	p_emit(rv_x(sq), rv_y(sq), 14, rv_side == 1 ? 0x9aa4b2 : 0xffffff, 220, 3, 0.4f, 0, 0);
+	if (n >= 4) {
+		char s[16];
+
+		snprintf(s, sizeof(s), "+%d", n);
+		pop_add(rv_x(sq), rv_y(sq) - 40, rv_side == 1 ? 0x5dcaa5 : 0xfac775, s);
+	}
+	g_score = rv_count(rv_b, 1);
+	rv_side = 3 - rv_side;
+	rv_anim = g_time + 0.45f + 0.07f * maxd;
+	rv_wait = 0.4f;
+	if (!rv_moves(rv_b, rv_side, mv)) {
+		if (!rv_moves(rv_b, 3 - rv_side, mv)) {
+			rv_end();
+			return;
+		}
+		pop_add(1130, RV_OY + 330, GREY, rv_side == 1 ? "You have no move" : "PS4 has no move");
+		rv_side = 3 - rv_side;
+	}
+}
+
+static void rv_update(float dt)
+{
+	rv_wait = fmaxf(0, rv_wait - dt);
+	if (rv_ready) {
+		rv_ready = 0;
+		if (rv_tgen == rv_gen && rv_side == 2 && !g_over && rv_tmove >= 0)
+			rv_play(rv_tmove);
+	}
+	if (rv_side == 2) {
+		if (!rv_busy && !rv_ready && rv_wait <= 0 && g_time >= rv_anim) {
+			pthread_attr_t at;
+
+			memcpy(rv_tb, rv_b, 64);
+			rv_tgen = rv_gen;
+			rv_busy = 1;
+			pthread_attr_init(&at);
+			pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+			if (pthread_create(&rv_th, &at, rv_think, NULL)) {
+				rv_busy = 0;
+				rv_play(rv_best(rv_b));
+			}
+			pthread_attr_destroy(&at);
+		}
+		return;
+	}
+	if (kpr[K_L] && rv_cx > 0) rv_cx--;
+	if (kpr[K_R] && rv_cx < 7) rv_cx++;
+	if (kpr[K_U] && rv_cy > 0) rv_cy--;
+	if (kpr[K_D] && rv_cy < 7) rv_cy++;
+	if (!kpr[K_X] || g_time < rv_anim)
+		return;
+	if (rv_flips(rv_b, rv_cy * 8 + rv_cx, 1, NULL))
+		rv_play(rv_cy * 8 + rv_cx);
+	else
+		g_shake = 4;
+}
+
+static void rv_bg(void)
+{
+	RRX(RV_OX - 22, RV_OY - 22, 8 * RV_S + 44, 8 * RV_S + 44, 14, 0x3b2a1c, 0x22170e, 1);
+	R(RV_OX - 4, RV_OY - 4, 8 * RV_S + 8, 8 * RV_S + 8, 0x0b2416);
+	for (int sq = 0; sq < 64; sq++) {
+		float x = RV_OX + (sq & 7) * RV_S, y = RV_OY + (sq >> 3) * RV_S;
+		float d = hypotf(rv_x(sq) - (RV_OX + 4 * RV_S), rv_y(sq) - (RV_OY + 4 * RV_S)) / (5.7f * RV_S);
+
+		RRX(x + 2, y + 2, RV_S - 4, RV_S - 4, 4, mix(0x2f8a57, 0x1c6b3e, d), mix(0x24764a, 0x155533, d), 1);
+	}
+	for (int k = 0; k < 4; k++)
+		CIRC(RV_OX + (k & 1 ? 6 : 2) * RV_S, RV_OY + (k & 2 ? 6 : 2) * RV_S, 7, 0x0b2416);
+	RRX(980, RV_OY - 22, 300, 8 * RV_S + 44, 16, 0x161d26, 0x121820, 1);
+}
+
+/* A disc seen from the top, squeezed to sx (0..1) while it turns. */
+static void rv_disc(float cx, float cy, float r, float sx, int who)
+{
+	float p[64];
+	uint32_t top = who == 1 ? 0x2b3038 : 0xf4f3ee, edge = who == 1 ? 0x0c0e11 : 0xb9b8b0;
+
+	sx = fmaxf(sx, 0.06f);
+	for (int i = 0; i < 32; i++) {
+		float a = i * 0.19635f;
+
+		p[2 * i] = cx + 3 + cosf(a) * r * sx;
+		p[2 * i + 1] = cy + 6 + sinf(a) * r;
+	}
+	FILLPOLY(p, 32, 0x000000, 0.35f);
+	for (int i = 0; i < 32; i++) {
+		p[2 * i] -= 3;
+		p[2 * i + 1] -= 6;
+	}
+	FILLPOLY(p, 32, edge, 1);
+	for (int i = 0; i < 32; i++) {
+		float a = i * 0.19635f;
+
+		p[2 * i] = cx + cosf(a) * (r - 5) * sx;
+		p[2 * i + 1] = cy - 2 + sinf(a) * (r - 5);
+	}
+	FILLPOLY(p, 32, top, 1);
+	if (sx > 0.5f) {
+		GLW(cx - r * 0.3f * sx, cy - r * 0.4f, r * 0.55f, WHITE, who == 1 ? 0.12f : 0.35f);
+		RINGA(cx, cy - 2, (r - 12) * sx, 2, who == 1 ? 0x454c57 : 0xdcdbd3, 0.8f);
+	}
+}
+
+static void rv_side_card(const char *who, int me, float y)
+{
+	char s[16];
+
+	rv_disc(1024, y + 22, 20, 1, me);
+	T(&font_bold, 1056, y, who, WHITE);
+	snprintf(s, sizeof(s), "%d", rv_count(rv_b, me));
+	TR(&font_title, 1256, y - 12, s, WHITE);
+}
+
+static void rv_draw(void)
+{
+	float pulse = 0.5f + 0.5f * sinf(g_time * 5);
+	int mv[64], n = rv_side == 1 && !g_over ? rv_moves(rv_b, 1, mv) : 0;
+
+	for (int sq = 0; sq < 64; sq++) {
+		float q = (g_time - rv_ft[sq]) / 0.32f;
+
+		if (!rv_b[sq])
+			continue;
+		if (q < 0 && rv_was[sq]) {
+			rv_disc(rv_x(sq), rv_y(sq), 42, 1, rv_was[sq]);
+		} else if (q < 0) {
+			continue;
+		} else if (q < 1 && rv_was[sq] && rv_was[sq] != rv_b[sq]) {
+			float c = cosf(q * 3.14159f);
+
+			rv_disc(rv_x(sq), rv_y(sq) - sinf(q * 3.14159f) * 14, 42, fabsf(c), c > 0 ? rv_was[sq] : rv_b[sq]);
+		} else if (q < 1) {
+			float k = ease(fminf(1, q * 1.6f));
+
+			rv_disc(rv_x(sq), rv_y(sq) - (1 - k) * 30, 42 * (0.7f + 0.3f * k), 1, rv_b[sq]);
+		} else {
+			rv_disc(rv_x(sq), rv_y(sq), 42, 1, rv_b[sq]);
+		}
+	}
+	if (rv_last >= 0)
+		CIRC(rv_x(rv_last), rv_y(rv_last) - 2, 6, 0xe24b4a);
+	for (int i = 0; i < n; i++)
+		CIRCA(rv_x(mv[i]), rv_y(mv[i]), 11, 0x0b2416, 0.55f);
+	if (!g_over && rv_side == 1) {
+		float x = RV_OX + rv_cx * RV_S, y = RV_OY + rv_cy * RV_S;
+		int ok = rv_flips(rv_b, rv_cy * 8 + rv_cx, 1, NULL);
+		uint32_t c = mix(ok ? ACCENT : 0x8b949e, WHITE, 0.3f * pulse);
+
+		if (ok) {
+			GLW(x + RV_S / 2.0f, y + RV_S / 2.0f, 70, ACCENT, 0.2f);
+			CIRCA(x + RV_S / 2.0f, y + RV_S / 2.0f, 36, 0x15181c, 0.5f);
+		}
+		R(x, y, RV_S, 5, c);
+		R(x, y + RV_S - 5, RV_S, 5, c);
+		R(x, y, 5, RV_S, c);
+		R(x + RV_S - 5, y, 5, RV_S, c);
+	}
+	rv_side_card("PS4", 2, RV_OY + 4);
+	rv_side_card("You", 1, RV_OY + 8 * RV_S - 60);
+	{
+		int you = rv_count(rv_b, 1), ps4 = rv_count(rv_b, 2);
+		const char *st = g_over ? "Game over" : rv_side == 2 ? "PS4 is thinking" : "Your move";
+		uint32_t dot = g_over ? GREY : rv_side == 2 ? 0xfac775 : 0x5dcaa5;
+		float y = RV_OY + 110;
+
+		RRX(1000, y, 260, 62, 14, 0x1e2733, 0x1a222d, 1);
+		CIRC(1030, y + 31, 8, dot);
+		if (rv_side == 2 && !g_over)
+			GLW(1030, y + 31, 26, dot, 0.4f * pulse);
+		T(&font_body, 1050, y + 13, st, WHITE);
+		/* share of the board */
+		y += 110;
+		RR(1004, y, 252, 16, 8, 0xe9e8e2);
+		if (you + ps4)
+			RR(1004, y, 252.0f * you / (you + ps4), 16, 8, 0x2b3038);
+		if (!g_over) {
+			TC(&font_small, 1130, RV_OY + 8 * RV_S - 200, "X  place a disc", GREY);
+			TC(&font_small, 1130, RV_OY + 8 * RV_S - 166, "You play black", GREY);
+		}
+	}
+}
+
+/* ---- the list -------------------------------------------------------------- */
+
 struct game {
 	const char *name;
 	void (*start)(void);
@@ -2944,7 +3688,7 @@ struct game {
 	void (*bg)(void);	/* drawn once into the cached background */
 };
 
-static const struct game games[8] = {
+static const struct game games[10] = {
 	{ "Snake", sn_start, sn_update, sn_draw, sn_bg },
 	{ "Brick breaker", bk_start, bk_update, bk_draw, bk_bg },
 	{ "Chess", ch_start, ch_update, ch_draw, ch_bg },
@@ -2953,6 +3697,8 @@ static const struct game games[8] = {
 	{ "Mines", mn_start, mn_update, mn_draw, mn_bg },
 	{ "Invaders", iv_start, iv_update, iv_draw, iv_bg },
 	{ "Pong", pg_start, pg_update, pg_draw, pg_bg },
+	{ "Sudoku", su_start, su_update, su_draw, su_bg },
+	{ "Reversi", rv_start, rv_update, rv_draw, rv_bg },
 };
 
 /* Static parts of the playing screen: background, game box, panel texts. */
@@ -3120,7 +3866,7 @@ static void icon(int k, float cx, float cy)
 		GLW(cx, cy, 14, 0x9fd8ff, 0.5f);
 		R(cx - 2, cy - 8, 4, 18, WHITE);
 		break;
-	default:
+	case 7:
 		GLW(cx - 130, cy - 20, 50, 0x367bf0, 0.35f);
 		GLW(cx + 130, cy + 15, 50, 0xe24b4a, 0.35f);
 		RRX(cx - 135, cy - 50, 10, 60, 5, WHITE, 0xb7c0cc, 1);
@@ -3129,25 +3875,48 @@ static void icon(int k, float cx, float cy)
 		CIRC(cx, cy, 8, WHITE);
 		for (float y = cy - 60; y < cy + 60; y += 21)
 			R(cx - 2, y, 4, 11, 0x30363d);
+		break;
+	case 8: {
+		static const char d[] = "53 6 98 1";
+
+		RRX(cx - 72, cy - 72, 144, 144, 10, 0x2a3341, 0x1a212b, 1);
+		for (int k = 0; k < 9; k++) {
+			float x = cx - 66 + (k % 3) * 44, y = cy - 66 + (k / 3) * 44;
+			char s[2] = { d[k], 0 };
+
+			RRX(x, y, 40, 40, 5, k == 4 ? 0x2d4f86 : 0x1d2530, k == 4 ? 0x26446f : 0x18202a, 1);
+			if (s[0] != ' ')
+				TC(&font_bold, x + 20, y + 4, s, k == 4 ? 0x79b8ff : 0xe6edf3);
+		}
+		break;
+	}
+	case 9:
+		RRX(cx - 92, cy - 72, 184, 144, 10, 0x2f8a57, 0x1c6b3e, 1);
+		rv_disc(cx - 40, cy - 30, 30, 1, 1);
+		rv_disc(cx + 40, cy - 30, 30, 1, 2);
+		rv_disc(cx - 40, cy + 34, 30, 1, 2);
+		rv_disc(cx + 40, cy + 34, 30, 0.35f, 1);
+		break;
 	}
 }
 
-#define PK_W 380
+#define PK_W 336
 #define PK_H 290
-#define PK_GAP 40
+#define PK_GAP 30
+#define PK_COLS 5
 
 static uint32_t *pk_static;
 static int pk_cached = -1;
 
 static void build_picker(void)
 {
-	float x0 = (1920 - 4 * PK_W - 3 * PK_GAP) / 2.0f;
+	float x0 = (1920 - PK_COLS * PK_W - (PK_COLS - 1) * PK_GAP) / 2.0f;
 
 	g_origin(0, 0, 1920);
 	fill_bg();
 	T(&font_title, -1, 80, "Play while you wait", WHITE);
-	for (int k = 0; k < 8; k++) {
-		float x = x0 + (k % 4) * (PK_W + PK_GAP), y = 300 + (k / 4) * (PK_H + PK_GAP);
+	for (int k = 0; k < 10; k++) {
+		float x = x0 + (k % PK_COLS) * (PK_W + PK_GAP), y = 300 + (k / PK_COLS) * (PK_H + PK_GAP);
 		int sel = k == g_sel;
 
 		if (sel)
@@ -3228,10 +3997,10 @@ static int games_frame(int pm)
 		picker(pm);
 		return 1;
 	case 1:
-		if (kpr[K_L] && g_sel % 4) g_sel--;
-		if (kpr[K_R] && g_sel % 4 < 3) g_sel++;
-		if (kpr[K_U] && g_sel >= 4) g_sel -= 4;
-		if (kpr[K_D] && g_sel < 4) g_sel += 4;
+		if (kpr[K_L] && g_sel % PK_COLS) g_sel--;
+		if (kpr[K_R] && g_sel % PK_COLS < PK_COLS - 1) g_sel++;
+		if (kpr[K_U] && g_sel >= PK_COLS) g_sel -= PK_COLS;
+		if (kpr[K_D] && g_sel < PK_COLS) g_sel += PK_COLS;
 		if (kpr[K_O]) {
 			g_mode = 0;
 			return 0;
