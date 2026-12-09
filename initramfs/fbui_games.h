@@ -1378,21 +1378,13 @@ static void picker(int pm)
 
 /* ---- one frame -------------------------------------------------------------- */
 
-/* No games while Windows installs: it unpacks in seconds. */
-static int g_off;
-
-/* Returns 1 when the "Play a game" button should be shown. */
-static int games_setup(const char *label)
+static void games_setup(const char *label)
 {
-	const char *t = getenv("FBUI_TITLE");
-
-	g_off = t && strstr(t, "Windows");
 	GS = fminf(W / 1920.0f, H / 1080.0f);
 	GOX = (int)((W - 1920 * GS) / 2);
 	GOY = (int)((H - 1080 * GS) / 2);
 	g_label = label;
 	g_t0 = now_s();
-	return !g_off;
 }
 
 /*
@@ -1408,8 +1400,6 @@ static int games_frame(int pm)
 	last = t;
 	if (dt > 0.05f)
 		dt = 0.05f;
-	if (g_off)
-		return 0;
 	if (g_pm0 < 0 && pm >= 0)
 		g_pm0 = pm;
 	gpoll();
