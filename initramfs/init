@@ -687,6 +687,12 @@ create_image() {
         [ "$size_mb" -gt "$max_mb" ] && size_mb=$max_mb
         [ "$size_mb" -lt "$min_mb" ] && size_mb=$min_mb
         msg "disk size from ps4_disk_size=$disk_size_arg: $size_mb MB"
+    elif [ "$D" = windows ]; then
+        # Windows keeps itself in its own disk file (windows-disk.img, made
+        # later); this one only holds its small start-up system, so the
+        # smallest size, and the rest of the drive stays free for Windows.
+        size_mb=$min_mb
+        msg "disk size for Windows: $size_mb MB (smallest)"
     elif [ -x /bin/fbui ]; then
         gb=$(fbui disksize "$UI_IMG" $(( min_mb / 1024 )) $(( max_mb / 1024 )) $(( size_mb / 1024 )) \
                  $(( ${free_mb:-0} / 1024 )) 2>/dev/null)
