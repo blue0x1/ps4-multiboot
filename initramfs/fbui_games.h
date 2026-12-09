@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Chokri Hammedi (blue0x1) <https://github.com/blue0x1> */
 /*
  * Small games for the long waits (progress and busy pages), included by
  * fbui.c. X on the waiting page opens a picker of 8 games; a game runs on the
