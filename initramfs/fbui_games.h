@@ -1611,8 +1611,8 @@ static float pc_sdf(int t, float x, float y)
 		d = fminf(d, sd_poly(x, y, kbody, 4));
 		d = fminf(d, sd_poly(x, y, cup, 4));
 		d = fminf(d, sd_box(x, y, 28, 38, 72, 46, 3));
-		d = fminf(d, sd_box(x, y, 46, 3, 54, 27, 1.5f));
-		d = fminf(d, sd_box(x, y, 39, 9, 61, 17, 1.5f));
+		d = fminf(d, sd_box(x, y, 44, 17, 56, 28, 2));
+		d = fminf(d, sd_circ(x, y, 50, 12, 8));
 		break;
 	}
 	return d;
