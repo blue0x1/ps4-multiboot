@@ -1246,7 +1246,7 @@ static void *prog_draw(void *unused)
 		int pm = prog_permille();
 
 		memcpy(bb, bb_static, (size_t)W * H * 4);
-		if (!games_frame(pm)) {
+		if (!play_button || !games_frame(pm)) {
 			bar(pm);
 			scene(pm / 1000.0f);
 		}
@@ -1273,7 +1273,7 @@ static int progress(int from, int to, unsigned long long size, const char *label
 	prog_to = to;
 	prog_size = size;
 	if (fb) {
-		play_button = 1;
+		play_button = !(getenv("FBUI_NOGAMES") && *getenv("FBUI_NOGAMES"));	/* set: no "Play a game" here */
 		games_setup(label);
 		page_static(label, WHITE, "Please do not turn off your PS4");
 		drawing = pthread_create(&th, NULL, prog_draw, NULL) == 0;
@@ -1326,7 +1326,7 @@ static void busy(const char *label)
 			pause();
 		return;
 	}
-	play_button = 1;
+	play_button = !(getenv("FBUI_NOGAMES") && *getenv("FBUI_NOGAMES"));
 	games_setup(label);
 	page_static(label, WHITE, "Please do not turn off your PS4");
 	bar(1000);
@@ -1336,7 +1336,7 @@ static void busy(const char *label)
 		double t0 = now_s();
 
 		memcpy(bb, bb_static, (size_t)W * H * 4);
-		if (!games_frame(-1))
+		if (!play_button || !games_frame(-1))
 			scene(-1);
 		blit();
 		double used = now_s() - t0;	/* about 30 frames per second */
