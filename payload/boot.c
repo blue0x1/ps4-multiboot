@@ -77,11 +77,56 @@ static void four_engines(void) {
 }
 #endif
 
+// bootargs.txt as one line. The Linux loader reads only its first line, so
+// options an editor put on a new line were lost (#36). Every place the loader
+// looks gets its lines joined with single spaces before the loader runs; a
+// file that is already one line is left alone.
+static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+static void one_line(const char *path) {
+  char in[4096], out[4096];
+  int fd = open(path, O_RDONLY, 0);
+  if (fd < 0)
+    return;
+  ssize_t n = read(fd, in, sizeof(in));
+  close(fd);
+  if (n <= 0 || n >= (ssize_t)sizeof(in))
+    return;                                   // empty, unreadable or too long: as it is
+  int k = 0, need = 0, brk = 0;
+  for (ssize_t i = 0; i < n; i++) {
+    char c = in[i];
+    if (c == '\r' || c == '\n') {
+      brk = 1;
+      continue;
+    }
+    if (blank(c))
+      continue;
+    if (brk)
+      need = 1;                               // text after a line break
+    if (k && blank(in[i - 1]))
+      out[k++] = ' ';
+    out[k++] = c;
+    brk = 0;
+  }
+  if (!need)
+    return;
+  out[k++] = '\n';
+  fd = open(path, O_WRONLY | O_TRUNC, 0);
+  if (fd < 0)
+    return;
+  write(fd, out, k);
+  close(fd);
+}
+
 int _main(struct thread *td) {
   initKernel();
   initLibc();
   initSysUtil();
   jailbreak();
+  one_line("/mnt/usb0/bootargs.txt");
+  one_line("/mnt/usb1/bootargs.txt");
+  one_line("/data/linux/boot/bootargs.txt");
+  one_line("/user/system/boot/bootargs.txt");
 #ifdef GAMING
   four_engines();
 #endif
