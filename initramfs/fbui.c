@@ -701,7 +701,7 @@ static void scene(float ring_pct)
 }
 
 /* ---- Background --------------------------------------------------------
- * FBUI_BG=1..12 picks one of the backgrounds below (0 or unset: the plain
+ * FBUI_BG=0..12 picks one of the backgrounds below (unset: 12, Ash; 0: the plain
  * dark one). Made once at the screen's size into bgimg; every clear of the
  * screen copies from it. */
 static uint32_t *bgimg;
@@ -881,7 +881,7 @@ static void bg_make(void)
 		return;
 	const char *e = getenv("FBUI_BG");
 
-	bg_style = e ? atoi(e) : 0;
+	bg_style = e ? atoi(e) : 12;	/* default: Ash */
 	if (bg_style < 0 || bg_style > 12)
 		bg_style = 0;
 	if (!(bgimg = malloc((size_t)W * H * 4)))
