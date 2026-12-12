@@ -605,8 +605,8 @@ static void risers(float dt, float rate)
 /* Embers and Ash backgrounds: sparks drifting up across the whole screen,
  * nearer and brighter than the still ones painted in the background. Drawn
  * on every frame of the screens that redraw (menu, logo pages). */
-#define NAMB 90
-struct amb { float x, y, vx, vy, r, life, age, ph, tw, warm; };
+#define NAMB 260
+struct amb { float x, y, vx, vy, r, life, age, ph, tw, warm, big; };
 static struct amb amb[NAMB];
 static int amb_on = -1;
 
@@ -625,8 +625,29 @@ static void amb_new(struct amb *a, int first)
 	a->age = first ? frand() * a->life : 0;
 	a->ph = frand() * 6.28f;
 	a->tw = 1.5f + 3 * frand();
-	a->r = 0.8f + 1.4f * frand() * frand();	/* brightness: mostly small */
+	a->r = 0.6f + 1.4f * frand() * frand();	/* brightness: mostly small */
 	a->warm = frand();
+	a->big = frand() < 0.08f ? (4 + 6 * frand()) * s : 0;	/* a few soft orbs */
+	if (a->big) {
+		a->vy *= 0.45f;		/* nearer: slower, dimmer */
+		a->r *= 0.35f;
+	}
+}
+
+/* a soft round glow of radius rad (additive) */
+static void orb(float x, float y, float rad, float r, float g, float b, float k)
+{
+	int R = (int)(rad * 2.2f) + 1, cx = (int)lrintf(x), cy = (int)lrintf(y);
+	float inv = 1 / (rad * rad);
+
+	for (int j = -R; j <= R; j++)
+		for (int i = -R; i <= R; i++) {
+			float d2 = (i + cx - x) * (i + cx - x) + (j + cy - y) * (j + cy - y);
+			float w = expf(-d2 * inv) * k;
+
+			if (w > 0.004f)
+				addpx(cx + i, cy + j, r * w, g * w, b * w);
+		}
 }
 
 static void ambient(float dt)
@@ -651,10 +672,15 @@ static void ambient(float dt)
 		a->y += a->vy * dt;
 		float fade = fminf(a->age / 1.2f, 1) * fminf((a->life - a->age) / 2.0f, 1);
 		float fl = 0.65f + 0.35f * sinf(a->age * a->tw * 6.2832f);
-		float k = fade * fl * a->r * (0.5f + 0.6f * a->y / H);
+		float k = fade * fl * a->r * (0.8f + 0.6f * a->y / H) * 1.9f;
 
-		if (k > 0.01f)
-			dot(a->x, a->y, 255, 120 + 60 * a->warm, 40 + 30 * a->warm, k);
+		if (k > 0.01f) {
+			if (a->big)
+				orb(a->x, a->y, a->big, 255, 110 + 60 * a->warm, 40 + 30 * a->warm, k * 0.4f);
+			else	/* a bright core of 1-2 px, like the sparks painted before */
+				orb(a->x, a->y, (1.0f + 0.5f * a->r) * s, 255, 120 + 60 * a->warm, 40 + 30 * a->warm,
+				    fminf(k * 0.55f, 1));
+		}
 	}
 }
 
@@ -924,7 +950,7 @@ static void bg_pixel(int style, float u, float v, float a, float *r, float *g, f
 		}
 		float hal = expf(-hypotf(u * a * 90 - cx - 0.5f, v * 90 - cy - 0.5f) * 3) * (h > 0.972f) * 0.35f;
 
-		R += 150 * spark + 70 * hal; G += 80 * spark + 24 * hal; B += 24 * spark + 4 * hal;
+		(void)spark; (void)hal;		/* the sparks are drawn moving (ambient) */
 		break;
 	}
 	}
