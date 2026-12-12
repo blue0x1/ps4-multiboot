@@ -220,7 +220,7 @@ static void blend(int x, int y, uint32_t c, float a)
 	bb[(size_t)y * W + x] = r << 16 | g << 8 | b;
 }
 
-static void fill(int x0, int y0, int w, int h, uint32_t c)
+static __attribute__((unused)) void fill(int x0, int y0, int w, int h, uint32_t c)
 {
 	for (int y = y0; y < y0 + h; y++)
 		for (int x = x0; x < x0 + w; x++)
@@ -700,10 +700,194 @@ static void scene(float ring_pct)
 	risers(dt, 22);
 }
 
+/* ---- Background --------------------------------------------------------
+ * FBUI_BG=1..10 picks one of the backgrounds below (0 or unset: the plain
+ * dark one). Made once at the screen's size into bgimg; every clear of the
+ * screen copies from it. */
+static uint32_t *bgimg;
+static int bg_style;
+
+static float bg_hash(int x, int y)
+{
+	uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return ((h ^ (h >> 16)) & 0xffffff) / 16777215.0f;
+}
+
+static float bg_noise(float x, float y)		/* value noise, 0..1 */
+{
+	int xi = (int)floorf(x), yi = (int)floorf(y);
+	float fx = x - xi, fy = y - yi;
+
+	fx = fx * fx * (3 - 2 * fx);
+	fy = fy * fy * (3 - 2 * fy);
+	float a = bg_hash(xi, yi), b = bg_hash(xi + 1, yi), c = bg_hash(xi, yi + 1), d = bg_hash(xi + 1, yi + 1);
+
+	return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+static float bg_fbm(float x, float y)
+{
+	return 0.5f * bg_noise(x, y) + 0.25f * bg_noise(x * 2.1f, y * 2.1f) +
+	       0.125f * bg_noise(x * 4.3f, y * 4.3f) + 0.125f * bg_noise(x * 8.7f, y * 8.7f);
+}
+
+static float smooth(float a, float b, float v)
+{
+	float t = clampf((v - a) / (b - a));
+
+	return t * t * (3 - 2 * t);
+}
+
+/* colour of one pixel, as floats 0..255; u, v: 0..1 across and down; a: W / H */
+static void bg_pixel(int style, float u, float v, float a, float *r, float *g, float *b)
+{
+	float R = 13, G = 17, B = 23;			/* the plain one, 0x0d1117 */
+	float x = (u - 0.5f) * a, y = v - 0.5f;		/* centred, square units */
+
+	switch (style) {
+	case 1:		/* Midnight: navy at the top to black */
+		R = 14 - 10 * v; G = 24 - 17 * v; B = 48 - 38 * v;
+		break;
+	case 2: {	/* Blue glow: a soft light behind the cards */
+		float d = hypotf(x, (v - 0.48f) * 1.6f), k = expf(-d * d * 3.2f);
+
+		R = 8 + 14 * k; G = 11 + 34 * k; B = 18 + 70 * k;
+		break;
+	}
+	case 3: {	/* Aurora: green and violet bands near the top */
+		float w = v - 0.22f - 0.07f * sinf(u * 5.5f + 0.8f) - 0.04f * sinf(u * 13 + 2);
+		float k1 = expf(-w * w * 90), w2 = v - 0.34f - 0.06f * sinf(u * 4 + 2.5f);
+		float k2 = expf(-w2 * w2 * 70), n = 0.6f + 0.4f * bg_fbm(u * 9, v * 3);
+
+		R = 6 + 4 * (1 - v) + 70 * k2 * n; G = 10 + 6 * (1 - v) + 120 * k1 * n + 20 * k2 * n;
+		B = 18 + 10 * (1 - v) + 70 * k1 * n + 110 * k2 * n;
+		R *= 0.75f; G *= 0.75f; B *= 0.75f;
+		break;
+	}
+	case 4: {	/* Dusk: violet sky, warm glow low down */
+		float k = expf(-(v - 1.05f) * (v - 1.05f) * 6) * expf(-x * x * 0.9f);
+
+		R = 22 - 8 * v + 110 * k; G = 12 - 4 * v + 38 * k; B = 40 - 14 * v + 30 * k;
+		break;
+	}
+	case 5: {	/* Stars: deep space with small stars */
+		int cx = (int)(u * a * 140), cy = (int)(v * 140);
+		float s = bg_hash(cx, cy), m = 0;
+
+		R = 6; G = 8; B = 16 + 8 * (1 - v);
+		if (s > 0.985f) {
+			float px = u * a * 140 - cx - 0.5f, py = v * 140 - cy - 0.5f;
+			float br = (s - 0.985f) / 0.015f;
+
+			m = expf(-(px * px + py * py) * 60) * (0.35f + 0.65f * br);
+		}
+		float neb = bg_fbm(u * 3 + 7, v * 3) - 0.45f;
+
+		neb = neb > 0 ? neb * 50 : 0;
+		R += neb * 0.6f + 220 * m; G += neb * 0.3f + 225 * m; B += neb * 1.1f + 255 * m;
+		break;
+	}
+	case 6: {	/* Carbon: fine diagonal weave */
+		float t = (u * a + v) * 70, q = (u * a - v) * 70;
+		float k = 0.5f + 0.5f * sinf(t * 6.2832f) * sinf(q * 6.2832f);
+
+		R = 12 + 16 * k; G = 14 + 17 * k; B = 18 + 19 * k;
+		float d = hypotf(x, y);
+
+		R *= 1 - 0.45f * d; G *= 1 - 0.45f * d; B *= 1 - 0.45f * d;
+		break;
+	}
+	case 7: {	/* Ocean: dark water with waves at the bottom */
+		R = 6; G = 14 + 6 * v; B = 28 + 10 * v;
+		for (int i = 0; i < 4; i++) {
+			float h = 0.80f + i * 0.055f + 0.02f * sinf(u * (6 + i * 2.3f) + i * 1.7f) +
+				  0.012f * sinf(u * (17 + i * 3) + i);
+			float k = smooth(h - 0.004f, h + 0.004f, v);
+
+			R = R * (1 - k) + k * (5 + i * 2);
+			G = G * (1 - k) + k * (20 + i * 5);
+			B = B * (1 - k) + k * (42 + i * 9);
+		}
+		break;
+	}
+	case 8: {	/* Nebula: purple and blue clouds */
+		float n1 = bg_fbm(u * a * 2.2f, v * 2.2f), n2 = bg_fbm(u * a * 2.2f + 5.2f, v * 2.2f + 1.3f);
+		float k1 = smooth(0.42f, 0.85f, n1), k2 = smooth(0.45f, 0.9f, n2);
+
+		R = 8 + 70 * k1 + 10 * k2; G = 8 + 12 * k1 + 30 * k2; B = 18 + 80 * k1 + 70 * k2;
+		break;
+	}
+	case 9: {	/* Horizon grid: a floor of fine lines fading into the distance */
+		R = 10; G = 10 + 6 * (1 - v); B = 24 + 16 * (1 - v);
+		float hz = 0.62f;
+
+		if (v > hz) {
+			float dz = (v - hz) / (1 - hz), z = 1 / (dz + 0.02f);
+			float gx = x * z * 1.4f, gz = z * 1.2f;
+			float lx = fabsf(gx - floorf(gx + 0.5f)), lz = fabsf(gz - floorf(gz + 0.5f));
+			float w = 0.035f * z, k = fmaxf(smooth(w, 0, lx), smooth(w, 0, lz)) * dz;
+
+			R += 90 * k; G += 40 * k; B += 140 * k;
+		}
+		float gl = expf(-(v - hz) * (v - hz) * 400) * expf(-x * x * 1.5f);
+
+		R += 60 * gl; G += 30 * gl; B += 90 * gl;
+		break;
+	}
+	case 10: {	/* Hills: layered dark hills under a calm sky */
+		R = 16 + 34 * v * v; G = 24 + 40 * v * v; B = 46 + 44 * v * v;
+		for (int i = 0; i < 4; i++) {
+			float h = 0.62f + i * 0.09f - 0.10f * bg_fbm(u * (1.6f + i * 0.7f) + i * 3.1f, i * 1.7f);
+			float k = smooth(h - 0.0015f, h + 0.0015f, v), sh = 1 - i * 0.22f;
+
+			R = R * (1 - k) + k * (22 * sh + 3); G = G * (1 - k) + k * (30 * sh + 4); B = B * (1 - k) + k * (44 * sh + 6);
+		}
+		break;
+	}
+	}
+	*r = R; *g = G; *b = B;
+}
+
+static void bg_make(void)
+{
+	if (bgimg)
+		return;
+	const char *e = getenv("FBUI_BG");
+
+	bg_style = e ? atoi(e) : 0;
+	if (bg_style < 0 || bg_style > 10)
+		bg_style = 0;
+	if (!(bgimg = malloc((size_t)W * H * 4)))
+		return;
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			float r, g, b, d = (bg_hash(x, y) - 0.5f);	/* dither: no bands */
+
+			bg_pixel(bg_style, (x + 0.5f) / W, (y + 0.5f) / H, (float)W / H, &r, &g, &b);
+			r = fminf(fmaxf(r + d, 0), 255); g = fminf(fmaxf(g + d, 0), 255); b = fminf(fmaxf(b + d, 0), 255);
+			bgimg[(size_t)y * W + x] = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+		}
+}
+
+/* the background in a rectangle (clipped to the screen) */
+static void fill_bgr(int x0, int y0, int w, int h)
+{
+	bg_make();
+	for (int y = y0 < 0 ? 0 : y0; y < y0 + h && y < H; y++)
+		for (int x = x0 < 0 ? 0 : x0; x < x0 + w && x < W; x++)
+			bb[(size_t)y * W + x] = bgimg ? bgimg[(size_t)y * W + x] : BG;
+}
+
 static void fill_bg(void)
 {
-	for (size_t i = 0; i < (size_t)W * H; i++)
-		bb[i] = BG;
+	bg_make();
+	if (bgimg)
+		memcpy(bb, bgimg, (size_t)W * H * 4);
+	else
+		for (size_t i = 0; i < (size_t)W * H; i++)
+			bb[i] = BG;
 }
 
 static int next_action(int ms);
@@ -774,7 +958,7 @@ static void header(void)
 
 static void clear_lower(void)
 {
-	fill(0, lower_top() - 16, W, H - lower_top() + 16, BG);
+	fill_bgr(0, lower_top() - 16, W, H - lower_top() + 16);
 }
 
 static const int BTN_H = 72;
@@ -841,7 +1025,7 @@ static void buttons(const char *const *l, int n, int sel, int down, int by)
 	int bw = n == 1 ? 300 : n == 2 ? 400 : 360, gap = n == 3 ? 32 : 40;
 	int x0 = (W - n * bw - (n - 1) * gap) / 2;
 
-	fill(0, by - GLOW, W, BTN_H + 2 * GLOW, BG);
+	fill_bgr(0, by - GLOW, W, BTN_H + 2 * GLOW);
 	for (int i = 0; i < n; i++) {
 		const struct btn_style *st = style_for(l[i]);
 		int x = x0 + i * (bw + gap);
@@ -1181,7 +1365,7 @@ static void bar(int permille)
 	int fw = w * permille / 1000;
 	char s[64];
 
-	fill(0, y - 4, W, 90, BG);
+	fill_bgr(0, y - 4, W, 90);
 	rrect(x, y, w, h, h / 2, TRACK);
 	if (fw >= h)
 		rrect(x, y, fw, h, h / 2, ACCENT);
