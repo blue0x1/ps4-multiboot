@@ -139,4 +139,4 @@ BTC: `bc1qurykr6wjwsajpatrsyhmvutz3xy526jumncm4l`
 
 ## License
 
-GPL-2.0 (see `LICENSE`). Copyright (C) 2026 [Chokri Hammedi (blue0x1)](https://github.com/blue0x1). Release files also contain the Linux kernel, GoldHEN, Mesa, BusyBox and distro packages under their own licenses; distro names and logos are their owners' trademarks.
+GPL-2.0 (see `LICENSE`). Copyright (C) 2026 [Chokri Hammedi (blue0x1)](https://github.com/blue0x1).Release files also contain the Linux kernel, GoldHEN, Mesa, BusyBox and distro packages under their own licenses; distro names and logos are their owners' trademarks.
