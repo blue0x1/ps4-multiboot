@@ -1116,7 +1116,7 @@ static int disksize(int min, int max, int def, int freegb)
 				     v < max ? ACCENT : TRACK);
 				text(&font_small, -1, iy, info, GREY);
 				text(&font_small, -1, hy,
-				     "Bigger: more room for games, slower to create. It cannot be changed later.",
+				     "Bigger: more room for apps and files, slower to create. It cannot be changed later.",
 				     GREY);
 				text(&font_small, -1, ky, "Left / Right: 2 GB   L1 / R1: 16 GB   X to confirm", GREY);
 				if (counting) {
