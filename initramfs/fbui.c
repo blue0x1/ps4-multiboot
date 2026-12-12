@@ -701,7 +701,7 @@ static void scene(float ring_pct)
 }
 
 /* ---- Background --------------------------------------------------------
- * FBUI_BG=1..10 picks one of the backgrounds below (0 or unset: the plain
+ * FBUI_BG=1..12 picks one of the backgrounds below (0 or unset: the plain
  * dark one). Made once at the screen's size into bgimg; every clear of the
  * screen copies from it. */
 static uint32_t *bgimg;
@@ -846,6 +846,31 @@ static void bg_pixel(int style, float u, float v, float a, float *r, float *g, f
 		}
 		break;
 	}
+	case 11:	/* Embers: warm smoke and glowing sparks over charcoal */
+	case 12: {	/* Ash: cold grey smoke with warm sparks */
+		float sm = bg_fbm(u * a * 2.4f + 3.1f, v * 2.4f - 1.7f), sm2 = bg_fbm(u * a * 5 + 9, v * 5 + 4);
+		float smoke = smooth(0.35f, 0.9f, sm) * (0.6f + 0.4f * sm2);
+		float low = expf(-(v - 1.1f) * (v - 1.1f) * 5) * expf(-x * x * 0.7f);
+		int cx = (int)(u * a * 90), cy = (int)(v * 90);
+		float h = bg_hash(cx + 700, cy + 300), spark = 0;
+
+		if (h > 0.972f) {
+			float jx = bg_hash(cx, cy + 9) - 0.5f, jy = bg_hash(cx + 5, cy) - 0.5f;
+			float px = u * a * 90 - cx - 0.5f - jx * 0.6f, py = v * 90 - cy - 0.5f - jy * 0.6f;
+			float br = (h - 0.972f) / 0.028f;
+
+			spark = expf(-(px * px + py * py) * 28) * (0.25f + 0.75f * br) * (0.4f + 0.8f * v);
+		}
+		if (style == 11) {
+			R = 10 + 34 * smoke + 120 * low; G = 8 + 22 * smoke + 40 * low; B = 8 + 16 * smoke + 14 * low;
+		} else {
+			R = 10 + 30 * smoke + 50 * low; G = 12 + 34 * smoke + 22 * low; B = 16 + 42 * smoke + 12 * low;
+		}
+		float hal = expf(-hypotf(u * a * 90 - cx - 0.5f, v * 90 - cy - 0.5f) * 3) * (h > 0.972f) * 0.35f;
+
+		R += 255 * spark + 120 * hal; G += 140 * spark + 40 * hal; B += 40 * spark + 6 * hal;
+		break;
+	}
 	}
 	*r = R; *g = G; *b = B;
 }
@@ -857,7 +882,7 @@ static void bg_make(void)
 	const char *e = getenv("FBUI_BG");
 
 	bg_style = e ? atoi(e) : 0;
-	if (bg_style < 0 || bg_style > 10)
+	if (bg_style < 0 || bg_style > 12)
 		bg_style = 0;
 	if (!(bgimg = malloc((size_t)W * H * 4)))
 		return;
