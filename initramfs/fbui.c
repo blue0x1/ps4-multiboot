@@ -929,7 +929,7 @@ static void bg_pixel(int style, float u, float v, float a, float *r, float *g, f
 		break;
 	}
 	case 11:	/* Embers: warm smoke and glowing sparks over charcoal */
-	case 12: {	/* Ash: cold grey smoke with warm sparks */
+	case 12: {	/* Ash: dark smoke with warm sparks */
 		float sm = bg_fbm(u * a * 2.4f + 3.1f, v * 2.4f - 1.7f), sm2 = bg_fbm(u * a * 5 + 9, v * 5 + 4);
 		float smoke = smooth(0.35f, 0.9f, sm) * (0.6f + 0.4f * sm2);
 		float low = expf(-(v - 1.1f) * (v - 1.1f) * 5) * expf(-x * x * 0.7f);
@@ -946,7 +946,8 @@ static void bg_pixel(int style, float u, float v, float a, float *r, float *g, f
 		if (style == 11) {
 			R = 10 + 34 * smoke + 120 * low; G = 8 + 22 * smoke + 40 * low; B = 8 + 16 * smoke + 14 * low;
 		} else {
-			R = 10 + 30 * smoke + 50 * low; G = 12 + 34 * smoke + 22 * low; B = 16 + 42 * smoke + 12 * low;
+			/* dark smoke, not grey */
+			R = 6 + 14 * smoke + 46 * low; G = 7 + 15 * smoke + 20 * low; B = 10 + 20 * smoke + 11 * low;
 		}
 		float hal = expf(-hypotf(u * a * 90 - cx - 0.5f, v * 90 - cy - 0.5f) * 3) * (h > 0.972f) * 0.35f;
 
@@ -1052,15 +1053,203 @@ static void intro(void)
 }
 /* -------------------------------------------------------------------------- */
 
+/* ---- Gold title ---------------------------------------------------------
+ * The title in gold BlackChancery: a warm glow, a soft shadow, a thin dark
+ * edge, a metal gradient and a light top edge; thin gold rules either side
+ * under it; then "Credits:" in BlackChancery and the name in UnifrakturCook.
+ * Drawn when a page is drawn (not every frame). */
+static const float gold_stop[5][4] = {
+	{ 0.00f, 255, 244, 200 }, { 0.35f, 244, 201, 96 }, { 0.50f, 176, 120, 34 },
+	{ 0.62f, 232, 180, 72 }, { 1.00f, 130, 82, 20 },
+};
+
+static uint32_t gold_at(float t)
+{
+	int i = 0;
+
+	t = clampf(t);
+	while (i < 3 && t > gold_stop[i + 1][0])
+		i++;
+	float k = (t - gold_stop[i][0]) / (gold_stop[i + 1][0] - gold_stop[i][0]);
+	unsigned c[3];
+
+	for (int j = 0; j < 3; j++)
+		c[j] = (unsigned)(gold_stop[i][j + 1] + (gold_stop[i + 1][j + 1] - gold_stop[i][j + 1]) * k);
+	return c[0] << 16 | c[1] << 8 | c[2];
+}
+
+/* three box passes of radius r: close to a Gaussian */
+static void blur3(float *a, float *t, int w, int h, int r)
+{
+	for (int pass = 0; pass < 3; pass++) {
+		for (int y = 0; y < h; y++) {
+			float s = 0, *row = a + (size_t)y * w, *o = t + (size_t)y * w;
+
+			for (int x = -r; x < w + r; x++) {
+				if (x + r < w)
+					s += row[x + r];
+				if (x - r - 1 >= 0)
+					s -= row[x - r - 1];
+				if (x >= 0 && x < w)
+					o[x] = s / (2 * r + 1);
+			}
+		}
+		for (int x = 0; x < w; x++) {
+			float s = 0;
+
+			for (int y = -r; y < h + r; y++) {
+				if (y + r < h)
+					s += t[(size_t)(y + r) * w + x];
+				if (y - r - 1 >= 0)
+					s -= t[(size_t)(y - r - 1) * w + x];
+				if (y >= 0 && y < h)
+					a[(size_t)y * w + x] = s / (2 * r + 1);
+			}
+		}
+	}
+}
+
+/* Gold text at x (-1: centred), y (top of the font's ascent); glow 0..1.
+ * Returns the lowest row of ink, or y if nothing was drawn. */
+static int gold_text(const struct font *f, int x, int y, const char *s, float glow, int edge)
+{
+	const int P = 40;
+	int tw = text_w(f, s), w = tw + 2 * P, h = f->height + 2 * P, top = h, bot = 0;
+	size_t n = (size_t)w * h;
+	float *m = calloc(n, sizeof(float)), *a = malloc(n * sizeof(float)), *t = malloc(n * sizeof(float));
+
+	if (!m || !a || !t) {
+		free(m), free(a), free(t);
+		text(f, x, y, s, WHITE);
+		return y + f->height;
+	}
+	if (x < 0)
+		x = (W - tw) / 2;
+	for (int pen = P; *s; s++) {
+		if (*s < 32 || *s >= 127)
+			continue;
+		const struct glyph *g = &f->g[*s - 32];
+
+		for (int j = 0; j < g->h; j++)
+			for (int i = 0; i < g->w; i++) {
+				int X = pen + g->xoff + i, Y = P + g->yoff + j;
+
+				if (X >= 0 && X < w && Y >= 0 && Y < h)
+					m[(size_t)Y * w + X] = fmaxf(m[(size_t)Y * w + X],
+								     f->data[g->off + (size_t)j * g->w + i] / 255.0f);
+			}
+		pen += g->adv;
+	}
+	for (int j = 0; j < h; j++)
+		for (int i = 0; i < w; i++)
+			if (m[(size_t)j * w + i] > 0.5f) {
+				top = j < top ? j : top;
+				bot = j > bot ? j : bot;
+			}
+	if (bot < top) {
+		free(m), free(a), free(t);
+		return y;
+	}
+	int X0 = x - P, Y0 = y - P;
+	float s1 = f->height / 131.0f;		/* effects scale with the font */
+
+	if (glow > 0) {				/* warm glow */
+		memcpy(a, m, n * sizeof(float));
+		blur3(a, t, w, h, (int)(10 * s1) + 1);
+		for (size_t i = 0; i < n; i++)
+			blend(X0 + (int)(i % w), Y0 + (int)(i / w), 0xff9632, clampf(a[i] * glow));
+	}
+	memcpy(a, m, n * sizeof(float));	/* shadow, a little lower */
+	blur3(a, t, w, h, (int)(5 * s1) + 1);
+	int dy = (int)(5 * s1 + 0.5f);
+
+	for (size_t i = 0; i < n; i++)
+		blend(X0 + (int)(i % w), Y0 + (int)(i / w) + dy, 0, clampf(a[i] * 0.95f));
+	if (edge) {				/* thin dark edge */
+		for (int j = 0; j < h; j++)
+			for (int i = 0; i < w; i++) {
+				float v = 0;
+
+				for (int q = -edge; q <= edge; q++)
+					for (int p = -edge; p <= edge; p++) {
+						int X = i + p, Y = j + q;
+
+						if (X >= 0 && X < w && Y >= 0 && Y < h)
+							v = fmaxf(v, m[(size_t)Y * w + X]);
+					}
+				a[(size_t)j * w + i] = v;
+			}
+		for (size_t i = 0; i < n; i++)
+			blend(X0 + (int)(i % w), Y0 + (int)(i / w), 0x1e1004, a[i]);
+	}
+	for (int j = 0; j < h; j++) {		/* the metal, lit from above */
+		uint32_t c = gold_at((float)(j - top) / (float)(bot - top + 1));
+
+		for (int i = 0; i < w; i++) {
+			float v = m[(size_t)j * w + i];
+
+			if (v <= 0)
+				continue;
+			float hi = j >= 2 ? clampf(v - m[(size_t)(j - 2) * w + i]) * 0.6f : 0;
+			uint32_t cc = hi > 0 ? mix(c, 0xfffae1, hi) : c;
+
+			blend(X0 + i, Y0 + j, cc, v);
+		}
+	}
+	free(m), free(a), free(t);
+	return Y0 + bot;
+}
+
+/* A thin gold rule fading outwards from gap/2 either side of the centre,
+ * with a small diamond at its inner end. */
+static void gold_rules(int cy, int half_gap, int len)
+{
+	for (int side = -1; side <= 1; side += 2) {
+		int x0 = W / 2 + side * half_gap;
+
+		for (int i = 0; i < len; i++)
+			blend(x0 + side * i, cy, 0xd6aa50, 1 - (float)i / len);
+		int dx = x0 - side * 14;
+
+		for (int q = -6; q <= 6; q++)
+			for (int p = -6; p <= 6; p++)
+				blend(dx + p, cy + q, 0xd6aa50, clampf(6.5f - (float)(abs(p) + abs(q))));
+	}
+}
+
+/* Title at y (top of its ascent), rules, credits; returns the bottom. */
+static int royal_title(int y)
+{
+	int tw = text_w(&font_royal, title_text);
+
+	if (tw > W - 80) {			/* a long $FBUI_TITLE: the plain font */
+		text(&font_title, -1, y, title_text, WHITE);
+		text(&font_body, -1, y + 64, "Credits: blue0x1", GREY);
+		return y + 64 + font_body.height;
+	}
+	int bot = gold_text(&font_royal, -1, y, title_text, 0.55f, 2);
+	int ry = bot + 12;
+	const char *c = "Credits: ", *nm = "blue0x1";
+	int cw = text_w(&font_royal_s, c), nw = text_w(&font_fraktur, nm), cx = (W - cw - nw) / 2;
+	int cy = ry + 14, base = cy + font_royal_s.ascent;
+
+	gold_rules(ry, tw / 2 + 30, 240);
+	text(&font_royal_s, cx + 1, cy + 2, c, 0);
+	text(&font_royal_s, cx, cy, c, 0xc8baa0);
+	gold_text(&font_fraktur, cx + cw, base - font_fraktur.ascent, nm, 0, 0);
+	return cy + font_royal_s.height;
+}
+
 /* Background, title and credits (the logo itself is drawn by scene()). */
 static void header(void)
 {
 	int cy = H * 31 / 100, top;
 
 	fill_bg();
-	top = avatar ? cy - (int)ah / 2 + (int)ah + 36 : cy;
-	text(&font_title, -1, top, title_text, WHITE);
-	text(&font_body, -1, top + 64, "Credits: blue0x1", GREY);
+	/* the gold title's font has room above its capitals: start it higher, so
+	   the credits stay above the lower part of the page (lower_top()) */
+	top = avatar ? cy - (int)ah / 2 + (int)ah + 6 : cy - 30;
+	royal_title(top);
 }
 
 static void clear_lower(void)
@@ -1939,8 +2128,7 @@ static int menu(int def, int timeout, int n, char **spec)
 		first = first < 0 ? 0 : first > ncards - nvis ? ncards - nvis : first;
 		if (dirty) {
 			fill_bg();
-			text(&font_title, -1, H * 11 / 100, title_text, WHITE);
-			text(&font_body, -1, H * 11 / 100 + 64, "Credits: blue0x1", GREY);
+			royal_title(H * 11 / 100 - 20);
 			for (int s = 0; s < nvis; s++)
 				if (first + s != sel)
 					draw_card(first + s, s, nvis, 0, 0, &lx, &ly);
