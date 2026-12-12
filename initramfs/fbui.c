@@ -602,6 +602,62 @@ static void risers(float dt, float rate)
 	}
 }
 
+/* Embers and Ash backgrounds: sparks drifting up across the whole screen,
+ * nearer and brighter than the still ones painted in the background. Drawn
+ * on every frame of the screens that redraw (menu, logo pages). */
+#define NAMB 90
+struct amb { float x, y, vx, vy, r, life, age, ph, tw, warm; };
+static struct amb amb[NAMB];
+static int amb_on = -1;
+
+static void bg_make(void);
+static int bg_style;
+
+static void amb_new(struct amb *a, int first)
+{
+	float s = H / 1080.0f;
+
+	a->x = frand() * W;
+	a->y = first ? frand() * H : H + 8 * s;
+	a->vy = -(28 + 70 * frand()) * s;
+	a->vx = (frand() - 0.5f) * 18 * s;
+	a->life = 7 + 9 * frand();
+	a->age = first ? frand() * a->life : 0;
+	a->ph = frand() * 6.28f;
+	a->tw = 1.5f + 3 * frand();
+	a->r = 0.8f + 1.4f * frand() * frand();	/* brightness: mostly small */
+	a->warm = frand();
+}
+
+static void ambient(float dt)
+{
+	if (amb_on < 0) {
+		bg_make();
+		amb_on = bg_style == 11 || bg_style == 12;
+		for (int i = 0; i < NAMB; i++)
+			amb_new(&amb[i], 1);
+	}
+	if (!amb_on)
+		return;
+	float s = H / 1080.0f;
+
+	for (int i = 0; i < NAMB; i++) {
+		struct amb *a = &amb[i];
+
+		a->age += dt;
+		if (a->age >= a->life || a->y < -10 * s)
+			amb_new(a, 0);
+		a->x += (a->vx + 14 * s * sinf(a->age * 0.8f + a->ph)) * dt;
+		a->y += a->vy * dt;
+		float fade = fminf(a->age / 1.2f, 1) * fminf((a->life - a->age) / 2.0f, 1);
+		float fl = 0.65f + 0.35f * sinf(a->age * a->tw * 6.2832f);
+		float k = fade * fl * a->r * (0.5f + 0.6f * a->y / H);
+
+		if (k > 0.01f)
+			dot(a->x, a->y, 255, 120 + 60 * a->warm, 40 + 30 * a->warm, k);
+	}
+}
+
 /* Progress ring around the logo's disc: purple to blue, glowing head. */
 static void draw_ring(float pct, float pulse)
 {
@@ -698,6 +754,7 @@ static void scene(float ring_pct)
 		draw_ring(ring_pct, 0.5f + 0.5f * sinf((float)fmod(t, 1000.0) * 4));
 	draw_logo(1);
 	risers(dt, 22);
+	ambient(dt);
 }
 
 /* ---- Background --------------------------------------------------------
@@ -705,7 +762,6 @@ static void scene(float ring_pct)
  * dark one). Made once at the screen's size into bgimg; every clear of the
  * screen copies from it. */
 static uint32_t *bgimg;
-static int bg_style;
 
 static float bg_hash(int x, int y)
 {
@@ -868,7 +924,7 @@ static void bg_pixel(int style, float u, float v, float a, float *r, float *g, f
 		}
 		float hal = expf(-hypotf(u * a * 90 - cx - 0.5f, v * 90 - cy - 0.5f) * 3) * (h > 0.972f) * 0.35f;
 
-		R += 255 * spark + 120 * hal; G += 140 * spark + 40 * hal; B += 40 * spark + 6 * hal;
+		R += 150 * spark + 70 * hal; G += 80 * spark + 24 * hal; B += 24 * spark + 4 * hal;
 		break;
 	}
 	}
@@ -1889,6 +1945,7 @@ static int menu(int def, int timeout, int n, char **spec)
 
 			last = t;
 			risers(dt > 0.25f ? 0.25f : dt, 14);
+			ambient(dt > 0.25f ? 0.25f : dt);
 		}
 		blit();
 
